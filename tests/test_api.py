@@ -1,6 +1,7 @@
 """Tests of the public API and of behaviour not covered by the specification examples."""
 
 import random
+from unittest import mock
 
 import pytest
 from hgvs_apply import apply_nucleotide
@@ -297,3 +298,65 @@ def test_rapidfuzz_path_too_different_is_one_change(monkeypatch):
     rng = random.Random(14)
     ref, alt = "".join(rng.choices("ACGT", k=1000)), "".join(rng.choices("ACGT", k=1000))
     assert extract_variant_string("g.", ref, alt).startswith("g.1_1000delins")
+
+
+def _whole_protein(ref, alt):
+    """the protein description from the whole translation (the window switched off)"""
+    # pylint: disable=protected-access
+    with mock.patch.object(hgvs_extractor.extractor, "_protein_window", lambda *args: None):
+        return extract_variant_string("p.", ref, alt)
+
+
+def test_protein_window_stop_in_identical_prefix():
+    """a stop codon in the identical prefix ends both translations alike: no change"""
+    rng = random.Random(20)
+    codons = ["GCT", "GCC", "AAA", "GAT", "CTG"]
+    prefix = (
+        "ATG"
+        + "".join(rng.choice(codons) for _ in range(120))
+        + "TAA"
+        + "".join(rng.choice(codons) for _ in range(120))
+    )
+    alt = prefix[:-9] + "GGT" + prefix[-6:]  # a change far after the stop
+    assert alt != prefix
+    assert extract_variant_string("p.", prefix, alt) == "p.="
+    assert _whole_protein(prefix, alt) == "p.="
+
+
+def test_protein_window_falls_back_when_a_shift_reaches_the_window_edge():
+    """a deletion among 30 alanine codons, with different synonymous codons, moves 3' through the
+    run to its end, which is in the last residues of the window: the window falls back to the
+    whole translation, which gives the description"""
+    rng = random.Random(21)
+    head = "ATG" + "".join(rng.choices(["AAA", "GAT", "CTG", "TTA"], k=150))
+    run = "".join(rng.choices(["GCT", "GCC", "GCA", "GCG"], k=30))
+    tail = "".join(rng.choices(["AAA", "GAT", "CTG", "TTA"], k=150)) + "TAA"
+    ref = head + run + tail
+    alt = head + run[3:] + tail  # one alanine fewer, at the start of the run
+    assert _protein_window_or_none(ref, alt) is None
+    assert extract_variant_string("p.", ref, alt) == _whole_protein(ref, alt)
+
+
+def test_protein_window_long_coding_sequence(monkeypatch):
+    """a long coding sequence with an in-frame change: the window gives the whole translation's answer"""
+    rng = random.Random(22)
+    codons = ["GCT", "GCC", "AAA", "GAT", "CTG", "TTA", "GGT", "CCA", "ACT", "TCT"]
+    ref = "ATG" + "".join(rng.choices(codons, k=1500)) + "TAA"
+    alt = ref[:3000] + "GGT" + ref[3003:]  # a codon replaced in the middle
+    calls = []
+    original = hgvs_extractor.extractor._protein_window  # pylint: disable=protected-access
+
+    def spy(*args):
+        result = original(*args)
+        calls.append(result is not None)
+        return result
+
+    monkeypatch.setattr(hgvs_extractor.extractor, "_protein_window", spy)
+    assert extract_variant_string("p.", ref, alt) == _whole_protein(ref, alt)
+    assert calls == [True]
+
+
+def _protein_window_or_none(ref, alt):
+    """the window's descriptions, or None when it falls back"""
+    # pylint: disable=protected-access
+    return hgvs_extractor.extractor._protein_window(ref, alt, 0, False, 3)
