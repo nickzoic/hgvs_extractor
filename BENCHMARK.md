@@ -69,8 +69,8 @@ PYTHONPATH=src:tests:tools python tools/benchmark.py report results/*.json
   description-extractor" in the README).
 * **Speed.** countess-variant-caller is the fastest (5-12 µs per read), with its alignment in
   compiled code. hgvs_extractor takes 15 µs for a 300 bp read with one change (Mutalyzer 2: 22 µs),
-  59 µs with three (rapidfuzz; pure Python 214 µs; Mutalyzer 2: 89 µs, Mutalyzer 3: 267 µs), and
-  0.86 ms for 10 kb with five changes (Mutalyzer 2: 0.75 ms, Mutalyzer 3: 0.93 ms, mutalyzer-algebra:
+  64 µs with three (rapidfuzz; pure Python 175 µs; Mutalyzer 2: 89 µs, Mutalyzer 3: 267 µs), and
+  0.69 ms for 10 kb with five changes (Mutalyzer 2: 0.75 ms, Mutalyzer 3: 0.93 ms, mutalyzer-algebra:
   19 ms). Single-run timings vary by about 15% between runs.
 * **Two modes.** With rapidfuzz installed, changed regions of up to 3000 bases are aligned by
   rapidfuzz; without it, by the banded aligner. The two give the same number of edits, and they
@@ -85,6 +85,26 @@ PYTHONPATH=src:tests:tools python tools/benchmark.py report results/*.json
   duplications written as insertions. It is fast (2-8 µs), because it does no alignment. VarSim's own
   benchmark data is not in the released repository, so the comparison uses the fixture described in
   "VarSim comparison" below.
+
+## Long flanks
+
+`tools/flank_timing.py` times extraction when the identical flanks around two changes are long: a
+reference of 300 to 30,000 bases (codons for `c.` and `p.`), with two changes in its middle.
+Microseconds per extraction, best of three runs:
+
+| flank | `g.` before | `g.` now | `c.` before | `c.` now | `p.` before | `p.` now |
+|---|---|---|---|---|---|---|
+| 300 | 28 | 31 | 54 | 56 | 59 | 59 |
+| 3,000 | 42 | 45 | 48 | 55 | 391 | 71 |
+| 10,000 | 33 | 36 | 71 | 74 | 1,185 | 107 |
+| 30,000 | 97 | 96 | 107 | 104 | 3,508 | 225 |
+
+"Before" is the code before the protein window (commit `27088be`). The nucleotide path is unchanged in
+its work: its cost is linear in length at about 3 ns per base, from passes over the string in C.
+For protein, the whole translation was about 80% of the time; now only the changed codons and their
+context are translated, after a check in C for a stop codon in the identical prefix. Outputs are
+identical before and after (checked on 6,300 nucleotide and protein pairs in both modes, and on the
+benchmark datasets).
 
 ## Results
 
@@ -102,8 +122,8 @@ PYTHONPATH=src:tests:tools python tools/benchmark.py report results/*.json
 
 | tool | correct and valid HGVS | correct, invalid positions | wrong or error | as expected | changes per case | characters per case | time per case |
 |---|---|---|---|---|---|---|---|
-| hgvs_extractor | 25 | 0 | 0 | 24 | 1.04 | 7.4 | 30 µs |
-| hgvs_extractor (pure Python) | 25 | 0 | 0 | 24 | 1.04 | 7.4 | 26 µs |
+| hgvs_extractor | 25 | 0 | 0 | 24 | 1.04 | 7.4 | 48 µs |
+| hgvs_extractor (pure Python) | 25 | 0 | 0 | 24 | 1.04 | 7.4 | 23 µs |
 | countess-variant-caller | 25 | 0 | 0 | 13 | 1.60 | 9.9 | 8 µs |
 | Mutalyzer 2 description-extractor | 25 | 0 | 0 | 19 | 1.16 | 7.6 | 88 µs |
 | Mutalyzer 3 description_extractor | 25 | 0 | 0 | 19 | 1.16 | 7.6 | 77 µs |
@@ -114,8 +134,8 @@ PYTHONPATH=src:tests:tools python tools/benchmark.py report results/*.json
 
 | tool | correct and valid HGVS | correct, invalid positions | wrong or error | as expected | changes per case | characters per case | time per case |
 |---|---|---|---|---|---|---|---|
-| hgvs_extractor | 18 | 0 | 0 | 18 | 1.39 | 9.9 | 61 µs |
-| hgvs_extractor (pure Python) | 18 | 0 | 0 | 18 | 1.39 | 9.9 | 72 µs |
+| hgvs_extractor | 18 | 0 | 0 | 18 | 1.39 | 9.9 | 41 µs |
+| hgvs_extractor (pure Python) | 18 | 0 | 0 | 18 | 1.39 | 9.9 | 65 µs |
 | countess-variant-caller | 18 | 0 | 0 | 12 | 1.61 | 12.4 | 6 µs |
 | Mutalyzer 2 description-extractor | 18 | 0 | 0 | 18 | 1.39 | 9.9 | 56 µs |
 | Mutalyzer 3 description_extractor | 18 | 0 | 0 | 17 | 1.39 | 9.8 | 90 µs |
@@ -126,8 +146,8 @@ PYTHONPATH=src:tests:tools python tools/benchmark.py report results/*.json
 
 | tool | correct and valid HGVS | correct, invalid positions | wrong or error | changes per case | characters per case | time per case |
 |---|---|---|---|---|---|---|
-| hgvs_extractor | 5000 | 0 | 0 | 1.99 | 18.0 | 140 µs |
-| hgvs_extractor (pure Python) | 5000 | 0 | 0 | 1.99 | 18.0 | 226 µs |
+| hgvs_extractor | 5000 | 0 | 0 | 1.99 | 18.0 | 123 µs |
+| hgvs_extractor (pure Python) | 5000 | 0 | 0 | 1.99 | 18.0 | 183 µs |
 | countess-variant-caller | 4636 | 217 | 147 | 2.58 | 21.5 | 7 µs |
 | Mutalyzer 2 description-extractor | 4796 | 163 | 41 | 1.70 | 16.5 | 38 µs |
 | Mutalyzer 3 description_extractor | 4836 | 164 | 0 | 1.70 | 16.5 | 125 µs |
@@ -140,8 +160,8 @@ Invalid positions and exceptions: countess-variant-caller: 15 overlapping change
 
 | tool | correct and valid HGVS | correct, invalid positions | wrong or error | changes per case | characters per case | time per case |
 |---|---|---|---|---|---|---|
-| hgvs_extractor | 1000 | 0 | 0 | 1.00 | 7.2 | 15 µs |
-| hgvs_extractor (pure Python) | 1000 | 0 | 0 | 1.00 | 7.2 | 17 µs |
+| hgvs_extractor | 1000 | 0 | 0 | 1.00 | 7.2 | 14 µs |
+| hgvs_extractor (pure Python) | 1000 | 0 | 0 | 1.00 | 7.2 | 13 µs |
 | countess-variant-caller | 1000 | 0 | 0 | 1.00 | 7.2 | 5 µs |
 | Mutalyzer 2 description-extractor | 1000 | 0 | 0 | 1.00 | 7.2 | 22 µs |
 | Mutalyzer 3 description_extractor | 1000 | 0 | 0 | 1.00 | 7.2 | 70 µs |
@@ -152,8 +172,8 @@ Invalid positions and exceptions: countess-variant-caller: 15 overlapping change
 
 | tool | correct and valid HGVS | correct, invalid positions | wrong or error | changes per case | characters per case | time per case |
 |---|---|---|---|---|---|---|
-| hgvs_extractor | 1000 | 0 | 0 | 2.98 | 25.0 | 59 µs |
-| hgvs_extractor (pure Python) | 1000 | 0 | 0 | 2.98 | 25.0 | 214 µs |
+| hgvs_extractor | 1000 | 0 | 0 | 2.98 | 25.0 | 64 µs |
+| hgvs_extractor (pure Python) | 1000 | 0 | 0 | 2.98 | 25.0 | 175 µs |
 | countess-variant-caller | 989 | 0 | 11 | 3.12 | 25.9 | 12 µs |
 | Mutalyzer 2 description-extractor | 1000 | 0 | 0 | 2.96 | 24.9 | 89 µs |
 | Mutalyzer 3 description_extractor | 1000 | 0 | 0 | 2.96 | 24.9 | 267 µs |
@@ -164,8 +184,8 @@ Invalid positions and exceptions: countess-variant-caller: 15 overlapping change
 
 | tool | correct and valid HGVS | correct, invalid positions | wrong or error | changes per case | characters per case | time per case |
 |---|---|---|---|---|---|---|
-| hgvs_extractor | 20 | 0 | 0 | 5.00 | 48.6 | 860 µs |
-| hgvs_extractor (pure Python) | 20 | 0 | 0 | 5.00 | 48.6 | 1,023 µs |
+| hgvs_extractor | 20 | 0 | 0 | 5.00 | 48.6 | 691 µs |
+| hgvs_extractor (pure Python) | 20 | 0 | 0 | 5.00 | 48.6 | 839 µs |
 | countess-variant-caller | 20 | 0 | 0 | 5.20 | 50.9 | 1,960 µs |
 | Mutalyzer 2 description-extractor | 20 | 0 | 0 | 5.00 | 48.6 | 752 µs |
 | Mutalyzer 3 description_extractor | 20 | 0 | 0 | 5.00 | 48.4 | 929 µs |
