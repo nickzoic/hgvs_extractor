@@ -1,3 +1,4 @@
+# pylint: disable=too-many-lines
 """Extract HGVS variant descriptions from a reference and a variant nucleotide sequence.
 
 >>> extract_variant_string("g.", "TGTGATTCT", "TGTGTTCT", offset=33344586)
@@ -104,6 +105,12 @@ class TooManyVariationsException(ValueError):
 def reverse_complement(seq: str) -> str:
     """reverse complement of an (uppercase) DNA sequence"""
     return seq.translate(_COMPLEMENT)[::-1]
+
+
+def _up_to_stop(protein: str) -> str:
+    """the protein up to and including its first stop (or all of it, if there is none)"""
+    stop = protein.find("*")
+    return protein if stop < 0 else protein[: stop + 1]
 
 
 def translate(dna: str, to_stop: bool = True) -> str:
@@ -358,17 +365,35 @@ def _align(ref: str, alt: str) -> list[str]:  # pylint: disable=too-many-stateme
     return ops
 
 
+def _same(x: str, y: str, done: int, k: int, from_end: bool) -> bool:
+    """whether the k characters after the first `done` (before the last, if from_end) agree"""
+    if from_end:
+        a, b = len(x) - done, len(y) - done
+        return x[a - k : a] == y[b - k : b]
+    return x[done : done + k] == y[done : done + k]
+
+
 def _common_length(x: str, y: str, limit: int, from_end: bool) -> int:
-    """length of the longest common prefix (or suffix) of x and y, at most limit: a binary
-    search comparing slices, which is much faster than comparing character by character"""
-    low, high = 0, limit  # the length is in [low, high]
-    while low < high:
-        mid = (low + high + 1) // 2
-        if (x[len(x) - mid :] == y[len(y) - mid :]) if from_end else (x[:mid] == y[:mid]):
-            low = mid
-        else:
-            high = mid - 1
-    return low
+    """length of the longest common prefix (or suffix) of x and y, at most limit.
+
+    A galloping search: chunks of doubling size are compared (as slices, so the comparison is
+    in C) until one differs, then a binary search inside that chunk.  It copies far less text
+    than a binary search over the whole length when the common part is long."""
+    done, step = 0, 64
+    while done < limit:
+        k = min(step, limit - done)
+        if not _same(x, y, done, k, from_end):
+            low, high = 0, k - 1  # the chunk differs, so at most k - 1 characters agree
+            while low < high:
+                mid = (low + high + 1) // 2
+                if _same(x, y, done, mid, from_end):
+                    low = mid
+                else:
+                    high = mid - 1
+            return done + low
+        done += k
+        step *= 2
+    return done
 
 
 _EDITS = re.compile(r"[XDI]+")
@@ -684,7 +709,9 @@ class _Protein:  # pylint: disable=too-many-instance-attributes
         frame = (3 - offset) % 3
         self.ref_dna, self.alt_dna = ref_dna[frame:], alt_dna[frame:]
         self.aa_offset = (offset + 2) // 3
-        self.ref, self.alt = translate(self.ref_dna), translate(self.alt_dna)
+        # each translation once: the variant's whole translation, and its part up to the first stop
+        self.ref_full, self.alt_full = translate(self.ref_dna, to_stop=False), translate(self.alt_dna, to_stop=False)
+        self.ref, self.alt = _up_to_stop(self.ref_full), _up_to_stop(self.alt_full)
         self.frameshift = (len(alt_dna) - len(ref_dna)) % 3 != 0
         self.fs_short, self.min_copy = fs_short, min_copy
 
@@ -773,7 +800,7 @@ class _Protein:  # pylint: disable=too-many-instance-attributes
         # Is the reference stop codon kept (at its position moved by an in-frame change)?
         # Only a change of the stop codon itself is an extension; residues added before an
         # unchanged stop codon are an insertion or duplication.
-        through = translate(self.alt_dna, to_stop=False)
+        through = self.alt_full
         stop_index = -1
         if ref.endswith("*") and not self.frameshift:
             stop_index = len(ref) - 1 + (len(self.alt_dna) - len(self.ref_dna)) // 3
@@ -839,6 +866,75 @@ def _clean(seq: str, what: str) -> str:
     return seq
 
 
+# Protein descriptions are computed from a window of codons around the change (see
+# _protein_window): this many codons of context are kept on each side of the changed region.
+PROTEIN_CONTEXT_CODONS = 40
+# The window's result is used only when every residue it names is at least this far inside the
+# window, and every insertion is shorter than it (so a shift, a duplication or a copy cannot
+# reach the window's edge).
+PROTEIN_MARGIN_RESIDUES = 16
+# the codons before the first stop codon of a sequence, matched in C
+_BEFORE_STOP = re.compile(r"(?:(?!TAA|TAG|TGA)[ACGTN]{3})*")
+_RESIDUE_NUMBER = re.compile(r"\d+")
+
+
+def _stop_in_frame(dna: str, end: int) -> bool:
+    """whether an in-frame stop codon lies within dna[:end] (dna starts at a codon boundary and
+    contains only bases; end is a multiple of 3)"""
+    before_stop = _BEFORE_STOP.match(dna, 0, end)
+    assert before_stop is not None  # the pattern matches the empty string
+    return before_stop.end() + 3 <= end
+
+
+def _protein_window(ref: str, alt: str, offset: int, fs_short: bool, min_copy: int) -> Optional[list[str]]:
+    """The protein descriptions, computed from a window of codons around the changed region, or
+    None when the window might not give the same answer as the whole coding sequences.
+
+    The codons before the first difference are identical, so the protein is identical before it,
+    and an in-frame stop codon there ends both translations alike: no change ("p.="). Otherwise
+    the window is the changed codons with PROTEIN_CONTEXT_CODONS on each side; it is used when
+    the change keeps the frame, the window holds no stop codon and does not reach the end of a
+    sequence, and the descriptions keep PROTEIN_MARGIN_RESIDUES from the window's edges and have
+    no insertion longer than the margin. Otherwise None, and the whole translation is used."""
+    frame = (3 - offset) % 3
+    ref_s, alt_s = ref[frame:], alt[frame:]
+    shift = len(alt_s) - len(ref_s)
+    if shift % 3 or len(ref_s) < 3:
+        return None
+    limit = min(len(ref_s), len(alt_s))
+    prefix = _common_length(ref_s, alt_s, limit, from_end=False)
+    suffix = _common_length(ref_s, alt_s, limit - prefix, from_end=True)
+    start = max(0, prefix // 3 - PROTEIN_CONTEXT_CODONS)
+    if start and _stop_in_frame(ref_s, 3 * start):
+        return []  # both translations end at the same stop, before the change
+    last_end = len(ref_s) - suffix  # the reference bases after this are identical to the variant's
+    end = min(len(ref_s) // 3, -(-last_end // 3) + PROTEIN_CONTEXT_CODONS)
+    if end <= start or end >= len(ref_s) // 3 or end + shift // 3 >= len(alt_s) // 3:
+        return None  # the window reaches the end of a sequence
+    ref_w, alt_w = ref_s[3 * start : 3 * end], alt_s[3 * start : 3 * end + shift]
+    if _stop_in_frame(ref_w, len(ref_w)) or _stop_in_frame(alt_w, len(alt_w)):
+        return None
+    aa_offset = (offset + 2) // 3 + start  # residue number of the window's first codon, less one
+    window = _Protein(ref_w, alt_w, 3 * aa_offset, fs_short, min_copy)
+    descriptions = window.variants()
+    low = 0 if start == 0 else PROTEIN_MARGIN_RESIDUES
+    high = len(ref_w) // 3 - PROTEIN_MARGIN_RESIDUES
+    for description in descriptions:
+        if "?" in description or "Met1" in description or "ins" in description and not _short_insertion(description):
+            return None
+        for number in _RESIDUE_NUMBER.findall(description):
+            residue = int(number) - 1 - aa_offset  # 0-based index in the window
+            if residue < low or residue > high:
+                return None
+    return descriptions
+
+
+def _short_insertion(description: str) -> bool:
+    """whether an insertion in a description is shorter than the window margin"""
+    m = re.search(r"ins((?:[A-Z][a-z]{2})+)", description)
+    return m is not None and len(m.group(1)) // 3 < PROTEIN_MARGIN_RESIDUES
+
+
 def extract_variants(
     prefix: str,
     ref_seq: str,
@@ -873,9 +969,15 @@ def extract_variants(
     if offset < 0 and kind not in ("c", "r"):
         raise ValueError(f"Negative offset: {prefix!r} coordinates start at 1")
     if kind == "p":
-        return _Protein(ref, alt, offset, fs_short, min_copy_length or MIN_COPY_LENGTH_AA).variants()
+        min_copy = min_copy_length or MIN_COPY_LENGTH_AA
+        windowed = _protein_window(ref, alt, offset, fs_short, min_copy)
+        if windowed is not None:
+            return windowed
+        return _Protein(ref, alt, offset, fs_short, min_copy).variants()
     if kind not in ("g", "c", "r", "n", "m", "o"):
         raise ValueError(f"Unsupported prefix {prefix!r}")
+    if ref == alt:  # no change
+        return []
     return _Nucleotide(kind, ref, alt, offset, merge_one_nt, min_copy_length or MIN_COPY_LENGTH_NT).variants()
 
 

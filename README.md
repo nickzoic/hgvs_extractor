@@ -191,7 +191,10 @@ The common prefix and then the common suffix of the two sequences are removed, w
 own puts a single change at its most 3' position. The remaining middle is aligned with the
 fewest edits, preferring substitutions on ties so that adjacent changes stay together, in a
 band around the diagonal that is widened until the result is provably the same as a full
-alignment. Unchanged stretches between changes are skipped: once the band's values settle
+alignment. For protein changes that keep the frame, only a window of codons around the change is translated
+(the changed codons with 40 codons of context on each side), when that gives the same description
+as translating the whole sequence; otherwise the whole sequence is translated. Long identical flanks
+therefore cost little for `p.`. Unchanged stretches between changes are skipped: once the band's values settle
 along a matching diagonal, every following row is the same while the match lasts, so those
 rows are not computed (the alignment is the same as computing them).
 
@@ -214,11 +217,12 @@ Typical cost per read on a 300 bp amplicon:
 
 | changes in the read     | `g.`, with rapidfuzz | `g.`, pure Python | `p.`, with rapidfuzz | `p.`, pure Python |
 |-------------------------|----------------------|-------------------|----------------------|-------------------|
-| one                     | 15 µs                | 17 µs             | 10 µs                | 8 µs              |
-| three, far apart        | 59 µs                | 214 µs            | 11 µs                | 21 µs             |
+| one                     | 14 µs                | 13 µs             | 10 µs                | 8 µs              |
+| three, far apart        | 64 µs                | 175 µs            | 11 µs                | 21 µs             |
 
-A 10 kb sequence with five changes far apart takes about 0.9 ms with rapidfuzz and 1.0 ms
-without (the banded alignment is used for it either way).
+A 10 kb sequence with five changes far apart takes about 0.7 ms with rapidfuzz and 0.8 ms
+without (the banded alignment is used for it either way). Identical flanks cost little: see
+"Long flanks" in [BENCHMARK.md](BENCHMARK.md).
 
 ## Tests
 

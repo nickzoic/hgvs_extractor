@@ -277,3 +277,39 @@ def test_rapidfuzz_path_with_stand_ins(monkeypatch):
     monkeypatch.setattr(extractor_module, "_edit_distance", lambda r, a, score_cutoff=None: 10_000)
     with pytest.raises(extractor_module._RegionTooDifferent):
         extractor_module._align_region("ACGT" * 50, "TGCA" * 50)
+
+
+def _long_coding_pair(rng, codons_max):
+    """an open reading frame of up to codons_max codons, and a copy with 1-3 in-frame changes
+    (substitutions, codon deletions and insertions, duplications, stops) anywhere in it"""
+    body = [rng.choice(SENSE_CODONS) for _ in range(rng.randint(2, codons_max))]
+    ref = "ATG" + "".join(body) + rng.choice(["TAA", "TAG", "TGA"])
+    alt = list(ref)
+    for _ in range(rng.randint(1, 3)):
+        i = rng.randrange(3, max(4, len(alt) - 3))
+        i -= i % 3
+        op = rng.random()
+        if op < 0.4:
+            alt[i : i + 3] = list(rng.choice(SENSE_CODONS + ["TAA"]))
+        elif op < 0.6:
+            del alt[i : i + 3 * rng.randint(1, 2)]
+        elif op < 0.8:
+            alt[i:i] = list(rng.choice(SENSE_CODONS))
+        else:
+            alt[i:i] = alt[i : i + 3]  # a duplicated codon
+    return ref, "".join(alt) or "ATG"
+
+
+def test_protein_window_agrees_with_the_whole_translation():
+    """wherever the protein window gives a description, it is the whole translation's description"""
+    # pylint: disable=protected-access
+    rng = random.Random(17)
+    windowed = 0
+    for _ in range(CASES):
+        ref, alt = _long_coding_pair(rng, 400)
+        window = extractor_module._protein_window(ref, alt, 0, False, extractor_module.MIN_COPY_LENGTH_AA)
+        if window is not None:
+            windowed += 1
+            whole = extractor_module._Protein(ref, alt, 0, False, extractor_module.MIN_COPY_LENGTH_AA).variants()
+            assert window == whole, (ref, alt, window, whole)
+    assert windowed > CASES // 4  # the window is used for a good share of in-frame pairs
