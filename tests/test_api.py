@@ -360,3 +360,19 @@ def _protein_window_or_none(ref, alt):
     """the window's descriptions, or None when it falls back"""
     # pylint: disable=protected-access
     return hgvs_extractor.extractor._protein_window(ref, alt, 0, False, 3)
+
+
+@pytest.mark.parametrize(
+    "forward,start,expected",
+    [
+        ("===", 5, []),  # no edits at all
+        ("XX=", 0, [[0, 2, 0, 2]]),  # a substitution run
+        ("IDX=D", 0, [[0, 2, 0, 2], [3, 4, 3, 3]]),  # I D X is one region, then a deletion after a match
+        ("I=D", 0, [[0, 0, 0, 1], [1, 2, 2, 2]]),  # two regions: an insertion, then a deletion
+        ("==XXD==I", 10, [[12, 15, 12, 14], [17, 17, 16, 17]]),  # an offset start, an insertion at the end
+    ],
+)
+def test_blocks_from_ops(forward, start, expected):
+    """runs of edits are the changed regions, with positions from the start"""
+    # pylint: disable=protected-access
+    assert hgvs_extractor.extractor._blocks_from_ops(list(reversed(forward)), start) == expected

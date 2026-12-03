@@ -143,18 +143,21 @@ def _initial_width(ref: str, alt: str) -> int:
 
 def _ops_from_opcodes(ref: str, alt: str) -> list[str]:
     """operations in the reverse order of _align_edits, from rapidfuzz's opcodes"""
-    forward = []
+    ops: list[str] = []
     for tag, i1, i2, j1, j2 in _opcodes(ref, alt):  # type: ignore[misc]
         if tag == "equal":
-            forward.append("=" * (i2 - i1))
+            ops.extend("=" * (i2 - i1))
         elif tag == "replace":
             substituted = min(i2 - i1, j2 - j1)
-            forward.append("X" * substituted + "D" * (i2 - i1 - substituted) + "I" * (j2 - j1 - substituted))
+            ops.extend("X" * substituted)
+            ops.extend("D" * (i2 - i1 - substituted))
+            ops.extend("I" * (j2 - j1 - substituted))
         elif tag == "delete":
-            forward.append("D" * (i2 - i1))
+            ops.extend("D" * (i2 - i1))
         else:
-            forward.append("I" * (j2 - j1))
-    return list("".join(forward)[::-1])
+            ops.extend("I" * (j2 - j1))
+    ops.reverse()
+    return ops
 
 
 def _align_region(ref: str, alt: str) -> list[str]:
@@ -396,9 +399,6 @@ def _common_length(x: str, y: str, limit: int, from_end: bool) -> int:
     return done
 
 
-_EDITS = re.compile(r"[XDI]+")
-
-
 def _blocks(
     ref: str, alt: str, inversions: bool, align: Optional[Callable[[str, str], list[str]]] = None
 ) -> list[list[int]]:
@@ -425,17 +425,36 @@ def _blocks(
         ops = (align or _align_region)(r_mid, a_mid)
     except _RegionTooDifferent:
         return single
-    # runs of edits are the changes; matches before a run move both sequences on
-    path = "".join(reversed(ops))
+    return _blocks_from_ops(ops, prefix)
+
+
+def _blocks_from_ops(ops: list[str], prefix: int) -> list[list[int]]:
+    """The changed regions of an alignment (operations in reverse order), starting at ref and
+    alt position prefix; a run of edits (X, D, I) is one region."""
     blocks: list[list[int]] = []
     i = j = prefix
-    end = 0
-    for run in _EDITS.finditer(path):
-        i, j = i + run.start() - end, j + run.start() - end
-        substituted = run.group().count("X")
-        r_len, a_len = substituted + run.group().count("D"), substituted + run.group().count("I")
-        blocks.append([i, i + r_len, j, j + a_len])
-        i, j, end = i + r_len, j + a_len, run.end()
+    start_i = start_j = 0
+    open_block = False
+    for op in reversed(ops):
+        if op == "=":
+            if open_block:
+                blocks.append([start_i, i, start_j, j])
+                open_block = False
+            i += 1
+            j += 1
+            continue
+        if not open_block:
+            start_i, start_j = i, j
+            open_block = True
+        if op == "X":
+            i += 1
+            j += 1
+        elif op == "D":
+            i += 1
+        else:
+            j += 1
+    if open_block:
+        blocks.append([start_i, i, start_j, j])
     return blocks
 
 
