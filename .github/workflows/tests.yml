@@ -15,6 +15,9 @@ jobs:
   test:
     name: pytest (Python ${{ matrix.python-version }}${{ matrix.fast && ', rapidfuzz' || '' }})
     runs-on: ubuntu-latest
+    env:
+      HGVS_EXTRACTOR_PURE: "1"   # the pure Python module, with 100% coverage (a compiled one can't be measured)
+      HGVS_EXTRACTOR_EXPECT_COMPILED: "0"
     strategy:
       fail-fast: false
       matrix:
@@ -35,9 +38,35 @@ jobs:
       - name: Coverage summary
         run: python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
 
+  compiled:
+    name: pytest, compiled (Python ${{ matrix.python-version }}${{ matrix.fast && ', rapidfuzz' || '' }})
+    runs-on: ubuntu-latest
+    env:
+      HGVS_EXTRACTOR_EXPECT_COMPILED: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13", "3.14"]
+        fast: [false, true]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install (compiles the extractor module with mypyc)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test${{ matrix.fast && ',fast' || '' }}]"
+          ls src/hgvs_extractor/*.so
+      - name: Test (without coverage, which can't measure compiled code)
+        run: python -m pytest -v
+
   fuzz:
     name: fuzz tests (Hypothesis, 20000 examples per test)
     runs-on: ubuntu-latest
+    env:
+      HGVS_EXTRACTOR_PURE: "1"
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -59,6 +88,8 @@ jobs:
   lint:
     name: black, pylint, mypy
     runs-on: ubuntu-latest
+    env:
+      HGVS_EXTRACTOR_PURE: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
