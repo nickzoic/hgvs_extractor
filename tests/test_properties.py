@@ -122,7 +122,7 @@ def test_protein_check_catches_unlabelled_new_stop():
         check_protein("ATGGTTGGTTCATAA", "ATGGTTTGATCATAA", "p.Gly3_Ser4del")
 
 
-def full_alignment_edits(ref: str, alt: str) -> list[str]:
+def full_alignment_edits(ref: str, alt: str) -> list[extractor_module.Opcode]:
     """unbanded version of extractor._align_edits (fewest edits), for comparison"""
     n, m = len(ref), len(alt)
     dist = [list(range(m + 1))] + [[i] + [0] * m for i in range(1, n + 1)]
@@ -140,10 +140,10 @@ def full_alignment_edits(ref: str, alt: str) -> list[str]:
         else:
             ops.append("I")
             j -= 1
-    return ops
+    return extractor_module._opcodes_from_ops(ops)
 
 
-def full_alignment(ref: str, alt: str) -> list[str]:
+def full_alignment(ref: str, alt: str) -> list[extractor_module.Opcode]:
     """unbanded version of extractor._align (fewest edits + changes, then edits), for comparison"""
     n, m = len(ref), len(alt)
     k = n + m + 2
@@ -186,7 +186,7 @@ def full_alignment(ref: str, alt: str) -> list[str]:
             ops.append(op)
             i, j = i - di, j - dj
             break
-    return ops
+    return extractor_module._opcodes_from_ops(ops)
 
 
 @pytest.mark.parametrize("use_rapidfuzz", [True, False])
@@ -217,9 +217,14 @@ def test_round_trip_without_rapidfuzz(monkeypatch):
         assert apply_nucleotide(called, ref, offset) == alt, (ref, alt, offset, called)
 
 
+def _edits(opcodes):
+    """number of edits an alignment uses: a changed opcode costs the longer of its two spans"""
+    return sum(max(op.i2 - op.i1, op.j2 - op.j1) for op in opcodes if op.tag != "equal")
+
+
 def test_rapidfuzz_opcodes_are_optimal():
-    """the operations from rapidfuzz's opcodes use as few edits as _align_edits, and the changes
-    they give rebuild the variant (the tie-breaking may differ from _align_edits)"""
+    """rapidfuzz's opcodes use as few edits as _align_edits, and the changes they give rebuild
+    the variant (the tie-breaking may differ from _align_edits)"""
     # pylint: disable=protected-access
     if extractor_module._opcodes is None:
         pytest.skip("rapidfuzz not installed")
@@ -228,17 +233,9 @@ def test_rapidfuzz_opcodes_are_optimal():
         ref = "".join(rng.choices("ACGT" if n % 2 else "AT", k=rng.randint(1, 80)))
         alt = mutate(rng, ref)
         ours = extractor_module._align_edits(ref, alt)
-        theirs = extractor_module._ops_from_opcodes(ref, alt)
-        assert sum(op != "=" for op in ours) == sum(op != "=" for op in theirs), (ref, alt)
-        rebuilt, pos = [], 0
-        for start, end, new in (
-            (b[0], b[1], alt[b[2] : b[3]])
-            for b in extractor_module._blocks(ref, alt, False, extractor_module._ops_from_opcodes)
-        ):
-            rebuilt.append(ref[pos:start] + new)
-            pos = end
-        rebuilt.append(ref[pos:])
-        assert "".join(rebuilt) == alt, (ref, alt)
+        theirs = [extractor_module.Opcode(*op) for op in extractor_module._opcodes(ref, alt)]
+        assert _edits(ours) == _edits(theirs), (ref, alt)
+        assert _rebuild(ref, alt, extractor_module._blocks_from_opcodes(theirs, 0)) == alt, (ref, alt)
 
 
 def _rebuild(ref, alt, blocks):

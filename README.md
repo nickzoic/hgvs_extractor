@@ -27,7 +27,7 @@ Features:
 
 ```sh
 pip install hgvs_extractor           # pure Python
-pip install "hgvs_extractor[fast]"   # also installs rapidfuzz: faster for reads with several changes
+pip install "hgvs_extractor[fast]"   # also installs rapidfuzz and fastprefix: faster for reads with several changes or long flanks
 ```
 
 ### Development

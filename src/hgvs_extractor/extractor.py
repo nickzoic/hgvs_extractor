@@ -29,7 +29,7 @@ descriptions of uncertain positions.
 
 import heapq
 import re
-from typing import Any, Callable, Optional
+from typing import Any, Callable, NamedTuple, Optional
 
 # optional, from rapidfuzz: the edit distance (used to size the alignment band; with score_cutoff
 # it returns cutoff + 1 for a larger distance, and is faster for a small cutoff) and the opcodes
@@ -40,6 +40,22 @@ except ImportError:  # pragma: no cover
     _levenshtein = None  # type: ignore[assignment]
 _edit_distance: Optional[Callable[..., int]] = _levenshtein.distance if _levenshtein else None
 _opcodes: Optional[Callable[[str, str], Any]] = _levenshtein.opcodes if _levenshtein else None
+try:  # optional: finds the common prefix and suffix of two strings in C
+    from fastprefix import find_shared_prefix as _shared_prefix, find_shared_suffix as _shared_suffix
+except ImportError:  # pragma: no cover
+    _shared_prefix = _shared_suffix = None  # type: ignore[assignment]
+
+
+class Opcode(NamedTuple):
+    """One step of an alignment, as rapidfuzz gives them: tag is "equal", "replace", "delete" or
+    "insert", and ref[i1:i2] is aligned with alt[j1:j2]."""
+
+    tag: str
+    i1: int
+    i2: int
+    j1: int
+    j2: int
+
 
 # Regions up to this long are aligned with rapidfuzz when it is installed. Measured: rapidfuzz is
 # faster than _align_edits for every region of up to 3000 bases tested (1, 3 and 10 changes), and
@@ -141,27 +157,38 @@ def _initial_width(ref: str, alt: str) -> int:
     return max(1, distance)
 
 
-def _ops_from_opcodes(ref: str, alt: str) -> list[str]:
-    """operations in the reverse order of _align_edits, from rapidfuzz's opcodes"""
-    ops: list[str] = []
-    for tag, i1, i2, j1, j2 in _opcodes(ref, alt):  # type: ignore[misc]
-        if tag == "equal":
-            ops.extend("=" * (i2 - i1))
-        elif tag == "replace":
-            substituted = min(i2 - i1, j2 - j1)
-            ops.extend("X" * substituted)
-            ops.extend("D" * (i2 - i1 - substituted))
-            ops.extend("I" * (j2 - j1 - substituted))
-        elif tag == "delete":
-            ops.extend("D" * (i2 - i1))
+_OPERATION_RUNS = re.compile(r"=+|[XDI]+")
+
+
+def _opcodes_from_ops(ops: list[str]) -> list[Opcode]:
+    """The operations of an alignment (in reverse order, as built by _align_edits and _align) as
+    opcodes in forward order: a run of "=" is one equal opcode, and a run of changes is one
+    replace, delete or insert opcode."""
+    text = "".join(reversed(ops))
+    opcodes: list[Opcode] = []
+    i = j = 0
+    for run in _OPERATION_RUNS.finditer(text):
+        chunk = run.group()
+        if chunk[0] == "=":
+            length = len(chunk)
+            opcodes.append(Opcode("equal", i, i + length, j, j + length))
+            i += length
+            j += length
+            continue
+        di = len(chunk) - chunk.count("I")  # steps through ref: substitutions and deletions
+        dj = len(chunk) - chunk.count("D")  # steps through alt: substitutions and insertions
+        if di and dj:
+            tag = "replace"
         else:
-            ops.extend("I" * (j2 - j1))
-    ops.reverse()
-    return ops
+            tag = "delete" if di else "insert"
+        opcodes.append(Opcode(tag, i, i + di, j, j + dj))
+        i += di
+        j += dj
+    return opcodes
 
 
-def _align_region(ref: str, alt: str) -> list[str]:
-    """Operations (in reverse order) for a changed region: rapidfuzz's alignment for a short
+def _align_region(ref: str, alt: str) -> list[Opcode]:
+    """Opcodes for a changed region: rapidfuzz's alignment for a short
     region when rapidfuzz is installed, otherwise _align_edits. A region too different to align
     in the band is one change, as for _align_edits, found from the edit distance."""
     if _opcodes is None or _edit_distance is None or max(len(ref), len(alt)) > RAPIDFUZZ_MAX_REGION:
@@ -169,7 +196,7 @@ def _align_region(ref: str, alt: str) -> list[str]:
     distance = _edit_distance(ref, alt)
     if (len(ref) + 1) * (abs(len(alt) - len(ref)) + 2 * distance + 1) > MAX_ALIGNMENT_CELLS:
         raise _RegionTooDifferent
-    return _ops_from_opcodes(ref, alt)
+    return [Opcode(*op) for op in _opcodes(ref, alt)]
 
 
 def _run_length(x: str, i: int, y: str, j: int, limit: int) -> int:
@@ -185,7 +212,7 @@ def _run_length(x: str, i: int, y: str, j: int, limit: int) -> int:
     return low
 
 
-def _align_edits(ref: str, alt: str) -> list[str]:  # pylint: disable=too-many-statements
+def _align_edits(ref: str, alt: str) -> list[Opcode]:  # pylint: disable=too-many-statements
     """Levenshtein alignment as a list of operations in reverse order: "=" match,
     "X" substitution, "D" deletion from ref, "I" insertion from alt: the fewest edits.
     On ties a match/substitution is preferred, so changed residues stay together rather
@@ -271,10 +298,10 @@ def _align_edits(ref: str, alt: str) -> list[str]:  # pylint: disable=too-many-s
         else:
             ops.append("I")
             j -= 1
-    return ops
+    return _opcodes_from_ops(ops)
 
 
-def _align(ref: str, alt: str) -> list[str]:  # pylint: disable=too-many-statements
+def _align(ref: str, alt: str) -> list[Opcode]:  # pylint: disable=too-many-statements
     """Alignment of ref and alt as a list of operations in reverse order: "=" match,
     "X" substitution, "D" deletion from ref, "I" insertion from alt.
 
@@ -365,7 +392,7 @@ def _align(ref: str, alt: str) -> list[str]:  # pylint: disable=too-many-stateme
         in_edit = get(edit, i - di, j - dj) + extend == here
         ops.append(op)
         i, j = i - di, j - dj
-    return ops
+    return _opcodes_from_ops(ops)
 
 
 def _same(x: str, y: str, done: int, k: int, from_end: bool) -> bool:
@@ -377,6 +404,14 @@ def _same(x: str, y: str, done: int, k: int, from_end: bool) -> bool:
 
 
 def _common_length(x: str, y: str, limit: int, from_end: bool) -> int:
+    """length of the longest common prefix (or suffix) of x and y, at most limit: fastprefix
+    when installed, otherwise _common_length_python. The same results either way."""
+    if _shared_prefix is not None and _shared_suffix is not None:
+        return min(_shared_suffix(x, y) if from_end else _shared_prefix(x, y), limit)
+    return _common_length_python(x, y, limit, from_end)
+
+
+def _common_length_python(x: str, y: str, limit: int, from_end: bool) -> int:
     """length of the longest common prefix (or suffix) of x and y, at most limit.
 
     A galloping search: chunks of doubling size are compared (as slices, so the comparison is
@@ -400,7 +435,7 @@ def _common_length(x: str, y: str, limit: int, from_end: bool) -> int:
 
 
 def _blocks(
-    ref: str, alt: str, inversions: bool, align: Optional[Callable[[str, str], list[str]]] = None
+    ref: str, alt: str, inversions: bool, align: Optional[Callable[[str, str], list[Opcode]]] = None
 ) -> list[list[int]]:
     """Changed regions between ref and alt as [ref_start, ref_end, alt_start, alt_end]
     (python-style half-open ranges), in order.
@@ -425,37 +460,26 @@ def _blocks(
         ops = (align or _align_region)(r_mid, a_mid)
     except _RegionTooDifferent:
         return single
-    return _blocks_from_ops(ops, prefix)
+    return _blocks_from_opcodes(ops, prefix)
 
 
-def _blocks_from_ops(ops: list[str], prefix: int) -> list[list[int]]:
-    """The changed regions of an alignment (operations in reverse order), starting at ref and
-    alt position prefix; a run of edits (X, D, I) is one region."""
-    blocks: list[list[int]] = []
-    i = j = prefix
-    start_i = start_j = 0
-    open_block = False
-    for op in reversed(ops):
-        if op == "=":
-            if open_block:
-                blocks.append([start_i, i, start_j, j])
-                open_block = False
-            i += 1
-            j += 1
-            continue
-        if not open_block:
-            start_i, start_j = i, j
-            open_block = True
-        if op == "X":
-            i += 1
-            j += 1
-        elif op == "D":
-            i += 1
+def _blocks_from_opcodes(opcodes: list[Opcode], prefix: int) -> list[list[int]]:
+    """The changed regions of an alignment as [ref_start, ref_end, alt_start, alt_end], positions
+    counted from prefix. Consecutive changed opcodes form one region; equal opcodes separate them."""
+    regions: list[list[int]] = []
+    current: Optional[list[int]] = None
+    for op in opcodes:
+        if op.tag == "equal":
+            if current is not None:
+                regions.append(current)
+                current = None
+        elif current is None:
+            current = [op.i1, op.i2, op.j1, op.j2]
         else:
-            j += 1
-    if open_block:
-        blocks.append([start_i, i, start_j, j])
-    return blocks
+            current[1], current[3] = op.i2, op.j2
+    if current is not None:
+        regions.append(current)
+    return [[i1 + prefix, i2 + prefix, j1 + prefix, j2 + prefix] for i1, i2, j1, j2 in regions]
 
 
 def _is_inversion(ref: str, alt: str, block: list[int]) -> bool:

@@ -372,7 +372,44 @@ def _protein_window_or_none(ref, alt):
         ("==XXD==I", 10, [[12, 15, 12, 14], [17, 17, 16, 17]]),  # an offset start, an insertion at the end
     ],
 )
-def test_blocks_from_ops(forward, start, expected):
-    """runs of edits are the changed regions, with positions from the start"""
+def test_blocks_from_opcodes(forward, start, expected):
+    """runs of changed opcodes are the changed regions, with positions from the start"""
     # pylint: disable=protected-access
-    assert hgvs_extractor.extractor._blocks_from_ops(list(reversed(forward)), start) == expected
+    module = hgvs_extractor.extractor
+    opcodes = module._opcodes_from_ops(list(reversed(forward)))
+    assert module._blocks_from_opcodes(opcodes, start) == expected
+
+
+def test_opcodes_from_ops():
+    """equal runs and change runs, as rapidfuzz gives them; the operations are in reverse order"""
+    # pylint: disable=protected-access
+    module = hgvs_extractor.extractor
+    assert module._opcodes_from_ops(["D", "I", "X", "=", "=", "I"]) == [
+        module.Opcode("insert", 0, 0, 0, 1),
+        module.Opcode("equal", 0, 2, 1, 3),
+        module.Opcode("replace", 2, 4, 3, 5),  # X, I and D together: a run of changes
+    ]
+
+
+def test_fastprefix_and_python_common_length_agree(monkeypatch):
+    """the common prefix and suffix are the same with fastprefix and in Python"""
+    # pylint: disable=protected-access
+    module = hgvs_extractor.extractor
+    if module._shared_prefix is None:
+        pytest.skip("fastprefix not installed")
+    rng = random.Random(4)
+    for _ in range(3000):
+        x = "".join(rng.choices("AC", k=rng.randint(0, 30)))
+        y = "".join(rng.choices("AC", k=rng.randint(0, 30)))
+        limit = min(len(x), len(y))
+        for from_end in (False, True):
+            assert module._common_length(x, y, limit, from_end) == module._common_length_python(x, y, limit, from_end)
+
+
+def test_common_length_falls_back_to_python(monkeypatch):
+    """without fastprefix, the Python common prefix and suffix are used"""
+    # pylint: disable=protected-access
+    monkeypatch.setattr(hgvs_extractor.extractor, "_shared_prefix", None)
+    monkeypatch.setattr(hgvs_extractor.extractor, "_shared_suffix", None)
+    assert hgvs_extractor.extractor._common_length("ACGTT", "ACGAT", 5, False) == 3
+    assert hgvs_extractor.extractor._common_length("ACGTT", "ACGAT", 5, True) == 1
