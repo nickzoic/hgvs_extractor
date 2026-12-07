@@ -78,3 +78,15 @@ disable = [
 [tool.mypy]
 mypy_path = "src:tests"
 ignore_missing_imports = true
+
+[tool.cibuildwheel]
+# compiled wheels for CPython only (mypyc); the universal wheel covers everything else
+build = "cp310-* cp311-* cp312-* cp313-* cp314-*"
+skip = "*-win32 *_i686"
+test-requires = ["pytest>=7", "hypothesis>=6.100"]
+# against the installed wheel, not the checkout: pythonpath is overridden so that src/ is not used
+test-command = "python -m pytest -p no:cacheprovider -o pythonpath={project}/tests {project}/tests"
+
+[tool.cibuildwheel.environment]
+# the wheel must contain the compiled module (see tests/test_api.py::test_build_is_the_expected_one)
+HGVS_EXTRACTOR_EXPECT_COMPILED = "1"

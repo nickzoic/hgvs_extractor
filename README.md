@@ -30,13 +30,15 @@ pip install hgvs_extractor           # pure Python
 pip install "hgvs_extractor[fast]"   # also installs rapidfuzz and fastprefix: faster for reads with several changes or long flanks
 ```
 
-A source install (`pip install --no-binary hgvs_extractor hgvs_extractor`, or from a checkout) also
-compiles the extractor module with mypyc when a C compiler is available, which takes about half the
-time per read for short and clustered changes (for example 45 to 19 µs for reads of 5-60 bases with 1-4
-SNVs, and 69 to 28 µs for three nearby changes in 300 bases; reads of 10 kb with far-apart changes
-are dominated by rapidfuzz and string operations, and gain little). If there is no compiler, or the
-build fails, the plain Python module is installed and used instead, with the same results. Set
-`HGVS_EXTRACTOR_PURE=1` to skip the compiled module. The wheels on PyPI are pure Python.
+On common platforms (CPython 3.10-3.14 on Linux x86_64 and aarch64, glibc and musl, on macOS
+x86_64 and arm64, and on Windows AMD64) `pip install` uses a wheel with the extractor module compiled
+with mypyc, which takes about half the time per read for short and clustered changes (for example 45 to
+19 µs for reads of 5-60 bases with 1-4 SNVs, and 69 to 28 µs for three nearby changes in 300 bases;
+reads of 10 kb with far-apart changes are dominated by rapidfuzz and string operations, and gain little).
+Elsewhere (other platforms, PyPy, a source install without a C compiler, or a failed build) the plain
+Python module is installed and used instead, with the same results. A source install with a compiler
+(`pip install --no-binary hgvs_extractor hgvs_extractor`, or from a checkout) compiles it too; set
+`HGVS_EXTRACTOR_PURE=1` to skip that.
 
 ### Development
 
