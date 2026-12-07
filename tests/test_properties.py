@@ -401,3 +401,21 @@ def test_maximal_common_substrings_equal_the_table():
         y = "".join(rng.choices(alphabet, k=rng.randint(0, 25)))
         found = extractor_module._maximal_common_substrings(x, y)
         assert sorted(found) == sorted(_table_substrings(x, y, extractor_module.MIN_INVERSION_LENGTH)), (x, y)
+
+
+def test_long_region_uses_diagonal(monkeypatch):
+    """a region too long for rapidfuzz's alignment, with only substitutions, is found without alignment"""
+    # pylint: disable=protected-access
+    monkeypatch.setattr(extractor_module, "_opcodes", lambda ref, alt: pytest.fail("not for a long region"))
+    monkeypatch.setattr(
+        extractor_module, "_edit_distance", lambda r, a, score_cutoff=None: sum(x != y for x, y in zip(r, a))
+    )
+    rng = random.Random(5)
+    ref = "".join(rng.choices("ACGT", k=extractor_module.RAPIDFUZZ_MAX_REGION + 500))
+    alt = list(ref)
+    for i in (10, 700, 701, 3000):
+        alt[i] = "A" if ref[i] != "A" else "C"
+    alt = "".join(alt)
+    opcodes = extractor_module._align_region(ref, alt)
+    assert opcodes == extractor_module._diagonal_opcodes(ref, alt)
+    assert [op.tag for op in opcodes] == ["equal", "replace", "equal", "replace", "equal", "replace", "equal"]

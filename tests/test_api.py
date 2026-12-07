@@ -1,5 +1,6 @@
 """Tests of the public API and of behaviour not covered by the specification examples."""
 
+import os
 import random
 from unittest import mock
 
@@ -391,12 +392,13 @@ def test_opcodes_from_ops():
     ]
 
 
-def test_fastprefix_and_python_common_length_agree():
+def test_fastprefix_and_python_common_length_agree(monkeypatch):
     """the common prefix and suffix are the same with fastprefix and in Python"""
     # pylint: disable=protected-access
     module = hgvs_extractor.extractor
-    if module._shared_prefix is None:
-        pytest.skip("fastprefix not installed")
+    if module._shared_prefix is None:  # without fastprefix, simple stand-ins test the same logic
+        monkeypatch.setattr(module, "_shared_prefix", lambda x, y: len(os.path.commonprefix([x, y])))
+        monkeypatch.setattr(module, "_shared_suffix", lambda x, y: len(os.path.commonprefix([x[::-1], y[::-1]])))
     rng = random.Random(4)
     for _ in range(3000):
         x = "".join(rng.choices("AC", k=rng.randint(0, 30)))
@@ -420,3 +422,12 @@ def test_align_empty(aligner):
     """nothing to align gives no opcodes"""
     # pylint: disable=protected-access
     assert getattr(hgvs_extractor.extractor, aligner)("", "") == []
+
+
+def test_blocks_from_opcodes_consecutive_changes():
+    """changed opcodes that follow one another (as rapidfuzz gives them) are one region"""
+    # pylint: disable=protected-access
+    module = hgvs_extractor.extractor
+    opcode = module.Opcode
+    opcodes = [opcode("replace", 0, 2, 0, 2), opcode("delete", 2, 3, 2, 2), opcode("insert", 3, 3, 2, 4)]
+    assert module._blocks_from_opcodes(opcodes, 0) == [[0, 3, 0, 4]]

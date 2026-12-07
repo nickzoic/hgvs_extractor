@@ -217,11 +217,14 @@ Typical cost per read on a 300 bp amplicon:
 
 | changes in the read     | `g.`, with rapidfuzz | `g.`, pure Python | `p.`, with rapidfuzz | `p.`, pure Python |
 |-------------------------|----------------------|-------------------|----------------------|-------------------|
-| one                     | 14 µs                | 13 µs             | 10 µs                | 8 µs              |
-| three, far apart        | 64 µs                | 175 µs            | 11 µs                | 21 µs             |
+| one                     | 7 µs                 | 13 µs             | 22 µs                | 26 µs             |
+| three, far apart        | 36 µs                | 171 µs            | 31 µs                | 39 µs             |
 
-A 10 kb sequence with five changes far apart takes about 0.7 ms with rapidfuzz and 0.8 ms
-without (the banded alignment is used for it either way). Identical flanks cost little: see
+(Best of five runs over 1000 reads, `tools/read_timing.py`; "with rapidfuzz" means rapidfuzz and
+fastprefix are both installed.  The `p.` reads include frameshifts.)
+
+A 10 kb sequence with five changes far apart takes about 0.6 ms with or without rapidfuzz
+(the banded alignment is used for it either way). Identical flanks cost little: see
 "Long flanks" in [BENCHMARK.md](BENCHMARK.md).
 
 ## Tests
@@ -235,7 +238,7 @@ pytest tests/test_fuzz.py --hypothesis-profile=fuzz    # a longer fuzz run
 
 Tests run from a checkout without installing too, and on GitHub Actions on every push:
 Python 3.10 to 3.14 with and without rapidfuzz, each requiring 100% line and branch
-coverage; a longer fuzz run; linting; and a test of the built package. They include:
+coverage (it is also 100% with fastprefix absent or present); a longer fuzz run; linting; and a test of the built package. They include:
 
 - `tests/test_hgvs_spec_examples.py`: every example on the HGVS Nomenclature site
   (https://hgvs-nomenclature.org/stable/, version 21.1.5) whose text gives both the reference
@@ -292,22 +295,25 @@ for 11, all with several inversions close together.
 ## Benchmark
 
 [BENCHMARK.md](BENCHMARK.md) compares hgvs\_extractor with countess-variant-caller, Mutalyzer 2's
-description-extractor, Mutalyzer 3's description extractor, mutalyzer-algebra and VarSim on 7063 cases
+description-extractor, Mutalyzer 3's description extractor, mutalyzer-algebra and VarSim on 7065 cases
 (`tools/benchmark.py`). In brief, on 5000 random short sequence pairs:
 
 | tool | correct, valid HGVS | correct, positions outside the reference | wrong | time per pair |
 |---|---|---|---|---|
-| hgvs\_extractor | 100% | 0% | 0% | 140 µs (226 µs pure Python) |
-| countess-variant-caller | 92.7% | 4.3% | 2.9% | 7 µs |
-| Mutalyzer 2 description-extractor | 95.9% | 3.3% | 0.8% | 38 µs |
-| Mutalyzer 3 description\_extractor | 96.7% | 3.3% | 0% | 125 µs |
-| mutalyzer-algebra | 95.7% | 4.3% | 0% | 112 µs |
+| hgvs\_extractor | 100% | 0% | 0% | 100 µs (147 µs pure Python) |
+| countess-variant-caller | 92.7% | 4.3% | 2.9% | 6 µs |
+| Mutalyzer 2 description-extractor | 95.9% | 3.3% | 0.8% | 25 µs |
+| Mutalyzer 3 description\_extractor | 96.7% | 3.3% | 0% | 130 µs |
+| mutalyzer-algebra | 95.7% | 4.3% | 0% | 104 µs |
 | VarSim | 98.6% | 1.4% | 0% | 2 µs |
 
-hgvs\_extractor also gave the HGVS specification's description for the most of its examples
-(24 of 25, against 19 for Mutalyzer). countess-variant-caller is the fastest. hgvs\_extractor is
-faster than Mutalyzer 2's C++ for one change (15 against 22 µs) and three changes (59 against
-89 µs), and about the same on 10 kb sequences (0.86 against 0.75 ms).
+hgvs\_extractor also gave the HGVS specification's description for most of its examples
+(24 of 27, the others being numbered for `c.` or `r.`; 19 for Mutalyzer). It is faster than
+Mutalyzer 2's C++ for reads of 300 bp with one change (10 against 13 µs) or three (33 against
+47 µs), and slower on the short random pairs (100 against 25 µs) and on 10 kb sequences
+(0.61 against 0.52 ms). countess-variant-caller and VarSim are faster still, but VarSim writes all
+the changes as one delins and countess-variant-caller gives wrong or invalid descriptions for
+some pairs.
 
 ## Origin
 

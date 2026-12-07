@@ -7,7 +7,7 @@ two sequences, so they are not included.)
 
 | tool | version | method | language |
 |---|---|---|---|
-| hgvs_extractor | 0.1.0 | fewest-edits banded alignment (rapidfuzz for regions up to 3000 bases, when installed), clusters realigned with an affine gap cost, inversion search | Python (optional rapidfuzz) |
+| hgvs_extractor | 0.1.0 | fewest-edits banded alignment (rapidfuzz for regions up to 3000 bases and fastprefix for common prefixes, when installed), clusters realigned with an affine gap cost, inversion search | Python (optional rapidfuzz, fastprefix) |
 | [countess-variant-caller](https://github.com/CountESS-Project/countess-variant-caller) | 0.1.1 | rapidfuzz Levenshtein opcodes | Python, rapidfuzz (C++) |
 | Mutalyzer 2 [description-extractor](https://github.com/mutalyzer/description-extractor) | git 155b79d | shortest description by weights (Vis et al., Bioinformatics 2015) | C++ with a Python wrapper |
 | Mutalyzer 3 `mutalyzer.description_extractor` | mutalyzer 3.1.1 | description-extractor 3.0.0 and Mutalyzer 3's description model | C++ and Python |
@@ -18,7 +18,7 @@ two sequences, so they are not included.)
 
 Datasets (`tools/benchmark.py`, all deterministic):
 
-* **HGVS specification examples**: the 25 DNA and RNA examples of HGVS Nomenclature 21.1.5 that
+* **HGVS specification examples**: the 27 DNA and RNA examples of HGVS Nomenclature 21.1.5 that
   show both sequences (from `tests/test_hgvs_spec_examples.py`), as DNA and numbered from 1.
 * **description-extractor test cases**: its 18 test cases; "as expected" is its own results.
 * **random short pairs**: 5000 references of 5 to 60 bases (every third AT-rich) with 1 to 4
@@ -38,7 +38,8 @@ understands all the tools' notations: repeats such as `insATCG[3]`, inserted cop
   description-extractor, for its test cases).
 
 All tools are called with `g.` coordinates. Time is the mean per call over one run, in one
-Linux x86_64 environment with CPython 3.12 (the Mutalyzer 2 code needs Python 3.10).
+Linux x86_64 environment with CPython 3.12 (Mutalyzer 2 was built for CPython 3.11, the oldest
+available here). "Pure Python" turns off both rapidfuzz and fastprefix.
 
 To reproduce, install each tool (see the docstring of `tools/benchmark.py`), then:
 
@@ -49,7 +50,7 @@ PYTHONPATH=src:tests:tools python tools/benchmark.py report results/*.json
 
 ## Summary
 
-* **Correctness.** hgvs_extractor gave a correct, valid description in every one of the 7063
+* **Correctness.** hgvs_extractor gave a correct, valid description in every one of the 7065
   cases, with rapidfuzz and in pure Python. Mutalyzer 3 and mutalyzer-algebra were always correct,
   but 3.3% and 4.3% of their descriptions of the random pairs use positions outside the reference:
   an insertion before the first base (`0_1insC`) or after the last (`7_8insG` for a 7-base
@@ -58,20 +59,23 @@ PYTHONPATH=src:tests:tools python tools/benchmark.py report results/*.json
   used by Mutalyzer 3). countess-variant-caller gave 147 wrong descriptions of the random pairs
   (2.9%), and 11 of the 1000 reads with three changes, e.g. `[128_129insT;128_129dup;...]` for
   `128_129insTGA`.
-* **The HGVS specification.** hgvs_extractor gave the specification's description for 24 of the 25
-  examples, in both modes; the other, `r.775_777delinsc`, needs `r.` coordinates (here all tools get
-  `g.`; with `r.` it gives the specification's description). Mutalyzer 2 and 3 gave 19,
+* **The HGVS specification.** hgvs_extractor gave the specification's description for 24 of the 27
+  examples, in both modes; the other three are numbered for `c.` or `r.` coordinates (`-49G>T`
+  is `3G>T` as `g.`, and `r.775_777delinsc` is two deletions), where here all tools get `g.`. Mutalyzer 2 and 3 gave 19,
   mutalyzer-algebra 14 (it prefers repeat notation, e.g. `2_7AT[4]` for `6_7dup`) and
   countess-variant-caller 13.
 * **Description size.** Mutalyzer 2 and 3 use the fewest changes (1.70 per random pair, against
   1.99): they minimize the length of the description, joining changes separated by unchanged
   bases into one delins, which HGVS describes separately (see "Comparison with Mutalyzer's
   description-extractor" in the README).
-* **Speed.** countess-variant-caller is the fastest (5-12 µs per read), with its alignment in
-  compiled code. hgvs_extractor takes 15 µs for a 300 bp read with one change (Mutalyzer 2: 22 µs),
-  64 µs with three (rapidfuzz; pure Python 175 µs; Mutalyzer 2: 89 µs, Mutalyzer 3: 267 µs), and
-  0.69 ms for 10 kb with five changes (Mutalyzer 2: 0.75 ms, Mutalyzer 3: 0.93 ms, mutalyzer-algebra:
-  19 ms). Single-run timings vary by about 15% between runs.
+* **Speed.** countess-variant-caller is the fastest of the tools that align (5-12 µs per read), with
+  its alignment in compiled code. hgvs_extractor takes 10 µs for a 300 bp read with one change
+  (Mutalyzer 2: 13 µs), 33 µs with three (rapidfuzz and fastprefix; pure Python 129 µs;
+  Mutalyzer 2: 47 µs, Mutalyzer 3: 250 µs, mutalyzer-algebra: 303 µs), and 0.61 ms for 10 kb with
+  five changes (pure Python 0.56 ms; Mutalyzer 2: 0.52 ms, Mutalyzer 3: 0.91 ms, countess-variant-caller:
+  1.9 ms, mutalyzer-algebra: 17 ms). Mutalyzer 2's C++ is faster than hgvs_extractor on the random short pairs
+  (25 against 100 µs, 147 pure Python) and slightly faster on 10 kb. Single-run timings vary by about
+  15% between runs, so the two hgvs_extractor modes are level on 10 kb.
 * **Two modes.** With rapidfuzz installed, changed regions of up to 3000 bases are aligned by
   rapidfuzz; without it, by the banded aligner. The two give the same number of edits, and they
   differ in 3 of the 5000 random short pairs (both correct and valid); none of the other datasets
@@ -110,87 +114,87 @@ benchmark datasets).
 
 | tool | version | Python |
 |---|---|---|
+| Mutalyzer 3 description_extractor | mutalyzer 3.1.1, description-extractor 3.0.0 | 3.12.3 |
+| VarSim extract_with_positions | 2.0.1 | 3.12.3 |
+| countess-variant-caller | 0.1.3 | 3.12.3 |
 | hgvs_extractor | 0.1.0 | 3.12.3 |
 | hgvs_extractor (pure Python) | 0.1.0 | 3.12.3 |
-| countess-variant-caller | 0.1.1 | 3.12.3 |
-| Mutalyzer 2 description-extractor | git 155b79d | 3.10.20 |
-| Mutalyzer 3 description_extractor | mutalyzer 3.1.1, description-extractor 3.0.0 | 3.12.3 |
 | mutalyzer-algebra | 1.5.2 | 3.12.3 |
-| VarSim extract_with_positions | 2.0.1 | 3.12.3 |
+| Mutalyzer 2 description-extractor | git 155b79d | 3.11.18 |
 
-### HGVS specification examples (25 cases)
+### HGVS specification examples (27 cases)
 
 | tool | correct and valid HGVS | correct, invalid positions | wrong or error | as expected | changes per case | characters per case | time per case |
 |---|---|---|---|---|---|---|---|
-| hgvs_extractor | 25 | 0 | 0 | 24 | 1.04 | 7.4 | 48 µs |
-| hgvs_extractor (pure Python) | 25 | 0 | 0 | 24 | 1.04 | 7.4 | 23 µs |
-| countess-variant-caller | 25 | 0 | 0 | 13 | 1.60 | 9.9 | 8 µs |
-| Mutalyzer 2 description-extractor | 25 | 0 | 0 | 19 | 1.16 | 7.6 | 88 µs |
-| Mutalyzer 3 description_extractor | 25 | 0 | 0 | 19 | 1.16 | 7.6 | 77 µs |
-| mutalyzer-algebra | 25 | 0 | 0 | 14 | 1.16 | 8.8 | 77 µs |
-| VarSim extract_with_positions | 25 | 0 | 0 | 16 | 1.00 | 9.5 | 3 µs |
+| Mutalyzer 3 description_extractor | 27 | 0 | 0 | 19 | 1.15 | 7.3 | 66 µs |
+| VarSim extract_with_positions | 27 | 0 | 0 | 16 | 1.00 | 9.1 | 2 µs |
+| countess-variant-caller | 27 | 0 | 0 | 13 | 1.56 | 9.4 | 7 µs |
+| hgvs_extractor | 27 | 0 | 0 | 24 | 1.04 | 7.2 | 21 µs |
+| hgvs_extractor (pure Python) | 27 | 0 | 0 | 24 | 1.04 | 7.2 | 18 µs |
+| mutalyzer-algebra | 27 | 0 | 0 | 14 | 1.15 | 8.4 | 124 µs |
+| Mutalyzer 2 description-extractor | 27 | 0 | 0 | 19 | 1.15 | 7.3 | 162 µs |
 
 ### description-extractor test cases (18 cases)
 
 | tool | correct and valid HGVS | correct, invalid positions | wrong or error | as expected | changes per case | characters per case | time per case |
 |---|---|---|---|---|---|---|---|
-| hgvs_extractor | 18 | 0 | 0 | 18 | 1.39 | 9.9 | 41 µs |
-| hgvs_extractor (pure Python) | 18 | 0 | 0 | 18 | 1.39 | 9.9 | 65 µs |
-| countess-variant-caller | 18 | 0 | 0 | 12 | 1.61 | 12.4 | 6 µs |
-| Mutalyzer 2 description-extractor | 18 | 0 | 0 | 18 | 1.39 | 9.9 | 56 µs |
-| Mutalyzer 3 description_extractor | 18 | 0 | 0 | 17 | 1.39 | 9.8 | 90 µs |
-| mutalyzer-algebra | 18 | 0 | 0 | 11 | 1.44 | 11.2 | 60 µs |
-| VarSim extract_with_positions | 18 | 0 | 0 | 9 | 0.94 | 12.1 | 4 µs |
+| Mutalyzer 3 description_extractor | 18 | 0 | 0 | 17 | 1.39 | 9.8 | 71 µs |
+| VarSim extract_with_positions | 18 | 0 | 0 | 9 | 0.94 | 12.1 | 3 µs |
+| countess-variant-caller | 18 | 0 | 0 | 12 | 1.61 | 12.4 | 10 µs |
+| hgvs_extractor | 18 | 0 | 0 | 18 | 1.39 | 9.9 | 36 µs |
+| hgvs_extractor (pure Python) | 18 | 0 | 0 | 18 | 1.39 | 9.9 | 53 µs |
+| mutalyzer-algebra | 18 | 0 | 0 | 11 | 1.44 | 11.2 | 61 µs |
+| Mutalyzer 2 description-extractor | 18 | 0 | 0 | 18 | 1.39 | 9.9 | 34 µs |
 
 ### random short pairs (5000 cases)
 
 | tool | correct and valid HGVS | correct, invalid positions | wrong or error | changes per case | characters per case | time per case |
 |---|---|---|---|---|---|---|
-| hgvs_extractor | 5000 | 0 | 0 | 1.99 | 18.0 | 123 µs |
-| hgvs_extractor (pure Python) | 5000 | 0 | 0 | 1.99 | 18.0 | 183 µs |
-| countess-variant-caller | 4636 | 217 | 147 | 2.58 | 21.5 | 7 µs |
-| Mutalyzer 2 description-extractor | 4796 | 163 | 41 | 1.70 | 16.5 | 38 µs |
-| Mutalyzer 3 description_extractor | 4836 | 164 | 0 | 1.70 | 16.5 | 125 µs |
-| mutalyzer-algebra | 4787 | 213 | 0 | 1.88 | 18.4 | 112 µs |
+| Mutalyzer 3 description_extractor | 4836 | 164 | 0 | 1.70 | 16.5 | 130 µs |
 | VarSim extract_with_positions | 4928 | 72 | 0 | 0.97 | 21.3 | 2 µs |
+| countess-variant-caller | 4636 | 217 | 147 | 2.58 | 21.5 | 6 µs |
+| hgvs_extractor | 5000 | 0 | 0 | 1.99 | 18.0 | 100 µs |
+| hgvs_extractor (pure Python) | 5000 | 0 | 0 | 1.99 | 18.0 | 147 µs |
+| mutalyzer-algebra | 4787 | 213 | 0 | 1.88 | 18.4 | 104 µs |
+| Mutalyzer 2 description-extractor | 4796 | 163 | 41 | 1.70 | 16.5 | 25 µs |
 
-Invalid positions and exceptions: countess-variant-caller: 15 overlapping changes, 105 position 0, 97 position after the end; Mutalyzer 2 description-extractor: 64 position 0, 99 position after the end; Mutalyzer 3 description_extractor: 66 position 0, 98 position after the end; mutalyzer-algebra: 85 position 0, 128 position after the end; VarSim extract_with_positions: 18 position 0, 54 position after the end.
+Invalid positions and exceptions: Mutalyzer 3 description_extractor: 66 position 0, 98 position after the end; VarSim extract_with_positions: 18 position 0, 54 position after the end; countess-variant-caller: 15 overlapping changes, 105 position 0, 97 position after the end; mutalyzer-algebra: 85 position 0, 128 position after the end; Mutalyzer 2 description-extractor: 64 position 0, 99 position after the end.
 
 ### 300 bp, 1 change (1000 cases)
 
 | tool | correct and valid HGVS | correct, invalid positions | wrong or error | changes per case | characters per case | time per case |
 |---|---|---|---|---|---|---|
-| hgvs_extractor | 1000 | 0 | 0 | 1.00 | 7.2 | 14 µs |
-| hgvs_extractor (pure Python) | 1000 | 0 | 0 | 1.00 | 7.2 | 13 µs |
+| Mutalyzer 3 description_extractor | 1000 | 0 | 0 | 1.00 | 7.2 | 78 µs |
+| VarSim extract_with_positions | 1000 | 0 | 0 | 1.00 | 7.4 | 15 µs |
 | countess-variant-caller | 1000 | 0 | 0 | 1.00 | 7.2 | 5 µs |
-| Mutalyzer 2 description-extractor | 1000 | 0 | 0 | 1.00 | 7.2 | 22 µs |
-| Mutalyzer 3 description_extractor | 1000 | 0 | 0 | 1.00 | 7.2 | 70 µs |
-| mutalyzer-algebra | 1000 | 0 | 0 | 1.00 | 7.3 | 56 µs |
-| VarSim extract_with_positions | 1000 | 0 | 0 | 1.00 | 7.4 | 14 µs |
+| hgvs_extractor | 1000 | 0 | 0 | 1.00 | 7.2 | 10 µs |
+| hgvs_extractor (pure Python) | 1000 | 0 | 0 | 1.00 | 7.2 | 10 µs |
+| mutalyzer-algebra | 1000 | 0 | 0 | 1.00 | 7.3 | 54 µs |
+| Mutalyzer 2 description-extractor | 1000 | 0 | 0 | 1.00 | 7.2 | 13 µs |
 
 ### 300 bp, 3 changes (1000 cases)
 
 | tool | correct and valid HGVS | correct, invalid positions | wrong or error | changes per case | characters per case | time per case |
 |---|---|---|---|---|---|---|
-| hgvs_extractor | 1000 | 0 | 0 | 2.98 | 25.0 | 64 µs |
-| hgvs_extractor (pure Python) | 1000 | 0 | 0 | 2.98 | 25.0 | 175 µs |
-| countess-variant-caller | 989 | 0 | 11 | 3.12 | 25.9 | 12 µs |
-| Mutalyzer 2 description-extractor | 1000 | 0 | 0 | 2.96 | 24.9 | 89 µs |
-| Mutalyzer 3 description_extractor | 1000 | 0 | 0 | 2.96 | 24.9 | 267 µs |
-| mutalyzer-algebra | 1000 | 0 | 0 | 2.96 | 25.7 | 324 µs |
+| Mutalyzer 3 description_extractor | 1000 | 0 | 0 | 2.96 | 24.9 | 250 µs |
 | VarSim extract_with_positions | 1000 | 0 | 0 | 1.00 | 158.7 | 8 µs |
+| countess-variant-caller | 989 | 0 | 11 | 3.12 | 25.9 | 12 µs |
+| hgvs_extractor | 1000 | 0 | 0 | 2.98 | 25.0 | 33 µs |
+| hgvs_extractor (pure Python) | 1000 | 0 | 0 | 2.98 | 25.0 | 129 µs |
+| mutalyzer-algebra | 1000 | 0 | 0 | 2.96 | 25.7 | 303 µs |
+| Mutalyzer 2 description-extractor | 1000 | 0 | 0 | 2.96 | 24.9 | 47 µs |
 
 ### 10 kb, 5 changes (20 cases)
 
 | tool | correct and valid HGVS | correct, invalid positions | wrong or error | changes per case | characters per case | time per case |
 |---|---|---|---|---|---|---|
-| hgvs_extractor | 20 | 0 | 0 | 5.00 | 48.6 | 691 µs |
-| hgvs_extractor (pure Python) | 20 | 0 | 0 | 5.00 | 48.6 | 839 µs |
-| countess-variant-caller | 20 | 0 | 0 | 5.20 | 50.9 | 1,960 µs |
-| Mutalyzer 2 description-extractor | 20 | 0 | 0 | 5.00 | 48.6 | 752 µs |
-| Mutalyzer 3 description_extractor | 20 | 0 | 0 | 5.00 | 48.4 | 929 µs |
-| mutalyzer-algebra | 20 | 0 | 0 | 5.00 | 50.0 | 19 ms |
-| VarSim extract_with_positions | 20 | 0 | 0 | 1.00 | 6753.8 | 165 µs |
+| Mutalyzer 3 description_extractor | 20 | 0 | 0 | 5.00 | 48.4 | 909 µs |
+| VarSim extract_with_positions | 20 | 0 | 0 | 1.00 | 6753.8 | 176 µs |
+| countess-variant-caller | 20 | 0 | 0 | 5.20 | 50.9 | 1,903 µs |
+| hgvs_extractor | 20 | 0 | 0 | 5.00 | 48.6 | 605 µs |
+| hgvs_extractor (pure Python) | 20 | 0 | 0 | 5.00 | 48.6 | 558 µs |
+| mutalyzer-algebra | 20 | 0 | 0 | 5.00 | 50.0 | 17 ms |
+| Mutalyzer 2 description-extractor | 20 | 0 | 0 | 5.00 | 48.6 | 519 µs |
 
 ## VarSim comparison
 
