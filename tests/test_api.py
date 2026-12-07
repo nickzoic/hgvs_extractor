@@ -17,6 +17,10 @@ from hgvs_extractor import (
     translate,
 )
 
+# the compiled module (see setup.py) can't be measured by coverage, and calls between its functions
+# bypass the module's namespace, so tests that spy on those are skipped for it
+COMPILED = hgvs_extractor.extractor.__file__.endswith((".so", ".pyd"))
+
 
 @pytest.mark.parametrize(
     "prefix,ref,alt,options,expected",
@@ -338,6 +342,7 @@ def test_protein_window_falls_back_when_a_shift_reaches_the_window_edge():
     assert extract_variant_string("p.", ref, alt) == _whole_protein(ref, alt)
 
 
+@pytest.mark.skipif(COMPILED, reason="the compiled module calls _protein_window directly")
 def test_protein_window_long_coding_sequence(monkeypatch):
     """a long coding sequence with an in-frame change: the window gives the whole translation's answer"""
     rng = random.Random(22)
@@ -431,3 +436,11 @@ def test_blocks_from_opcodes_consecutive_changes():
     opcode = module.Opcode
     opcodes = [opcode("replace", 0, 2, 0, 2), opcode("delete", 2, 3, 2, 2), opcode("insert", 3, 3, 2, 4)]
     assert module._blocks_from_opcodes(opcodes, 0) == [[0, 3, 0, 4]]
+
+
+def test_build_is_the_expected_one():
+    """the tests ran against the build that the environment says they should (compiled or pure)"""
+    expected = os.environ.get("HGVS_EXTRACTOR_EXPECT_COMPILED")
+    if expected is None:
+        pytest.skip("HGVS_EXTRACTOR_EXPECT_COMPILED not set")
+    assert COMPILED == (expected == "1")
