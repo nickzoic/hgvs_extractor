@@ -313,9 +313,9 @@ def _align_edits(ref: str, alt: str) -> list[Opcode]:  # pylint: disable=too-man
     end_i, end_j = n, m
     run: Optional[bool] = None  # whether the run is of matches; None before the first step
     while i or j:
-        row = dist[i]
-        if isinstance(row, tuple) and j - i - low == row[1]:  # on the matching diagonal of a skipped run
-            equal, di, dj = True, i - row[2] + 1, i - row[2] + 1
+        entry = dist[i]
+        if isinstance(entry, tuple) and j - i - low == entry[1]:  # on the matching diagonal of a skipped run
+            equal, di, dj = True, i - entry[2] + 1, i - entry[2] + 1
         else:
             here = get(i, j)
             if i and j and here == get(i - 1, j - 1) + (ref[i - 1] != alt[j - 1]):
