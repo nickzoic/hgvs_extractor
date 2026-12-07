@@ -17,7 +17,7 @@ import random
 import re
 
 import pytest
-from hgvs_apply import apply_nucleotide, check_protein, revcomp
+from hgvs_apply import apply_nucleotide, check_protein, opcodes_from_ops, revcomp
 
 import hgvs_extractor.extractor as extractor_module
 from hgvs_extractor import extract_variant_string
@@ -140,7 +140,7 @@ def full_alignment_edits(ref: str, alt: str) -> list[extractor_module.Opcode]:
         else:
             ops.append("I")
             j -= 1
-    return extractor_module._opcodes_from_ops(ops)
+    return opcodes_from_ops(ops)
 
 
 def full_alignment(ref: str, alt: str) -> list[extractor_module.Opcode]:
@@ -186,7 +186,7 @@ def full_alignment(ref: str, alt: str) -> list[extractor_module.Opcode]:
             ops.append(op)
             i, j = i - di, j - dj
             break
-    return extractor_module._opcodes_from_ops(ops)
+    return opcodes_from_ops(ops)
 
 
 @pytest.mark.parametrize("use_rapidfuzz", [True, False])

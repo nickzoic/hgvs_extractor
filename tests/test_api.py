@@ -4,7 +4,7 @@ import random
 from unittest import mock
 
 import pytest
-from hgvs_apply import apply_nucleotide
+from hgvs_apply import apply_nucleotide, opcodes_from_ops
 
 import hgvs_extractor
 import hgvs_extractor.extractor
@@ -376,7 +376,7 @@ def test_blocks_from_opcodes(forward, start, expected):
     """runs of changed opcodes are the changed regions, with positions from the start"""
     # pylint: disable=protected-access
     module = hgvs_extractor.extractor
-    opcodes = module._opcodes_from_ops(list(reversed(forward)))
+    opcodes = opcodes_from_ops(list(reversed(forward)))
     assert module._blocks_from_opcodes(opcodes, start) == expected
 
 
@@ -384,7 +384,7 @@ def test_opcodes_from_ops():
     """equal runs and change runs, as rapidfuzz gives them; the operations are in reverse order"""
     # pylint: disable=protected-access
     module = hgvs_extractor.extractor
-    assert module._opcodes_from_ops(["D", "I", "X", "=", "=", "I"]) == [
+    assert opcodes_from_ops(["D", "I", "X", "=", "=", "I"]) == [
         module.Opcode("insert", 0, 0, 0, 1),
         module.Opcode("equal", 0, 2, 1, 3),
         module.Opcode("replace", 2, 4, 3, 5),  # X, I and D together: a run of changes

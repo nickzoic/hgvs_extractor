@@ -156,3 +156,30 @@ def check_protein(ref: str, alt: str, extracted: str) -> None:
         if first is not None and alt_p[first] == "*":
             three = {v: k for k, v in AA1.items()}
             assert extracted == f"p.{three[ref_p[first]]}{first + 1}Ter", context
+
+
+def opcodes_from_ops(ops):
+    """Independent check: operations (in reverse order: "=", "X", "D", "I") as opcodes in forward
+    order, one per run of matches and one per run of changes, the way rapidfuzz gives them."""
+    from collections import namedtuple  # pylint: disable=import-outside-toplevel
+
+    Opcode = namedtuple("Opcode", "tag i1 i2 j1 j2")
+    forward = list(reversed(ops))
+    opcodes, i, j, pos = [], 0, 0, 0
+    while pos < len(forward):
+        equal = forward[pos] == "="
+        end = pos
+        while end < len(forward) and (forward[end] == "=") == equal:
+            end += 1
+        chunk = forward[pos:end]
+        di = len(chunk) - chunk.count("I")
+        dj = len(chunk) - chunk.count("D")
+        if equal:
+            tag = "equal"
+        elif di and dj:
+            tag = "replace"
+        else:
+            tag = "delete" if di else "insert"
+        opcodes.append(Opcode(tag, i, i + di, j, j + dj))
+        i, j, pos = i + di, j + dj, end
+    return opcodes

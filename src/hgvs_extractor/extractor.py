@@ -157,33 +157,28 @@ def _initial_width(ref: str, alt: str) -> int:
     return max(1, distance)
 
 
-_OPERATION_RUNS = re.compile(r"=+|[XDI]+")
+def _extend_path(path: list[list[Any]], equal: bool, i: int, j: int, di: int, dj: int) -> None:
+    """Adds a step to an alignment path built backwards from its end. The step covers
+    ref[i:i+di] and alt[j:j+dj]; path holds [equal, i1, i2, j1, j2] runs in reverse order, and a
+    step of the same kind as the last run extends that run."""
+    if path and path[-1][0] == equal:
+        path[-1][1], path[-1][3] = i, j
+    else:
+        path.append([equal, i, i + di, j, j + dj])
 
 
-def _opcodes_from_ops(ops: list[str]) -> list[Opcode]:
-    """The operations of an alignment (in reverse order, as built by _align_edits and _align) as
-    opcodes in forward order: a run of "=" is one equal opcode, and a run of changes is one
-    replace, delete or insert opcode."""
-    text = "".join(reversed(ops))
+def _opcodes_from_path(path: list[list[Any]]) -> list[Opcode]:
+    """The runs of an alignment path (built backwards by _extend_path) as opcodes in forward order:
+    a run of matches is one equal opcode, and a run of changes one replace, delete or insert."""
     opcodes: list[Opcode] = []
-    i = j = 0
-    for run in _OPERATION_RUNS.finditer(text):
-        chunk = run.group()
-        if chunk[0] == "=":
-            length = len(chunk)
-            opcodes.append(Opcode("equal", i, i + length, j, j + length))
-            i += length
-            j += length
-            continue
-        di = len(chunk) - chunk.count("I")  # steps through ref: substitutions and deletions
-        dj = len(chunk) - chunk.count("D")  # steps through alt: substitutions and insertions
-        if di and dj:
+    for equal, i1, i2, j1, j2 in reversed(path):
+        if equal:
+            tag = "equal"
+        elif i2 > i1 and j2 > j1:
             tag = "replace"
         else:
-            tag = "delete" if di else "insert"
-        opcodes.append(Opcode(tag, i, i + di, j, j + dj))
-        i += di
-        j += dj
+            tag = "delete" if i2 > i1 else "insert"
+        opcodes.append(Opcode(tag, i1, i2, j1, j2))
     return opcodes
 
 
@@ -279,31 +274,31 @@ def _align_edits(ref: str, alt: str) -> list[Opcode]:  # pylint: disable=too-man
         k, row = j - i - low, dist[i]
         return inf if not 0 <= k < cols else row[k] if isinstance(row, list) else row[0] + abs(k - row[1])
 
-    ops = []
+    path: list[list[Any]] = []
     i, j = n, m
     while i or j:
         row = dist[i]
         if isinstance(row, tuple) and j - i - low == row[1]:  # on the matching diagonal of a skipped run
             steps = i - row[2] + 1
-            ops += "=" * steps
+            _extend_path(path, True, i - steps, j - steps, steps, steps)
             i, j = i - steps, j - steps
             continue
         here = get(i, j)
         if i and j and here == get(i - 1, j - 1) + (ref[i - 1] != alt[j - 1]):
-            ops.append("=" if ref[i - 1] == alt[j - 1] else "X")
+            _extend_path(path, ref[i - 1] == alt[j - 1], i - 1, j - 1, 1, 1)
             i, j = i - 1, j - 1
         elif i and here == get(i - 1, j) + 1:
-            ops.append("D")
+            _extend_path(path, False, i - 1, j, 1, 0)
             i -= 1
         else:
-            ops.append("I")
+            _extend_path(path, False, i, j - 1, 0, 1)
             j -= 1
-    return _opcodes_from_ops(ops)
+    return _opcodes_from_path(path)
 
 
 def _align(ref: str, alt: str) -> list[Opcode]:  # pylint: disable=too-many-statements
-    """Alignment of ref and alt as a list of operations in reverse order: "=" match,
-    "X" substitution, "D" deletion from ref, "I" insertion from alt.
+    """Alignment of ref and alt as opcodes: "=" match, "X" substitution, "D" deletion from ref,
+    "I" insertion from alt, traced back from the end.
 
     Minimizes edits plus changes (runs of edits), an affine gap cost where starting a change
     costs one more than continuing it, then edits: so that e.g. a deletion is not split in
@@ -366,12 +361,12 @@ def _align(ref: str, alt: str) -> list[Opcode]:  # pylint: disable=too-many-stat
         c = j - i - low
         return table[i][c] if 0 <= c < cols else inf
 
-    ops = []
+    path: list[list[Any]] = []
     i, j = n, m
     in_edit = get(edit, n, m) < get(same, n, m)
     while i or j:
         if not in_edit:  # a match
-            ops.append("=")
+            _extend_path(path, True, i - 1, j - 1, 1, 1)
             here = get(same, i, j)
             i, j = i - 1, j - 1
             in_edit = get(same, i, j) != here
@@ -384,15 +379,15 @@ def _align(ref: str, alt: str) -> list[Opcode]:  # pylint: disable=too-many-stat
             return here in (get(edit, i - di, j - dj) + extend, get(same, i - di, j - dj) + start)
 
         if i and j and ref[i - 1] != alt[j - 1] and reaches(1, 1):
-            di, dj, op = 1, 1, "X"
+            di, dj = 1, 1
         elif i and reaches(1, 0):
-            di, dj, op = 1, 0, "D"
+            di, dj = 1, 0
         else:
-            di, dj, op = 0, 1, "I"
+            di, dj = 0, 1
         in_edit = get(edit, i - di, j - dj) + extend == here
-        ops.append(op)
+        _extend_path(path, False, i - di, j - dj, di, dj)
         i, j = i - di, j - dj
-    return _opcodes_from_ops(ops)
+    return _opcodes_from_path(path)
 
 
 def _same(x: str, y: str, done: int, k: int, from_end: bool) -> bool:
