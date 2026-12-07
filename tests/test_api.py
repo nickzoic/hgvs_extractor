@@ -391,7 +391,7 @@ def test_opcodes_from_ops():
     ]
 
 
-def test_fastprefix_and_python_common_length_agree(monkeypatch):
+def test_fastprefix_and_python_common_length_agree():
     """the common prefix and suffix are the same with fastprefix and in Python"""
     # pylint: disable=protected-access
     module = hgvs_extractor.extractor
@@ -413,3 +413,10 @@ def test_common_length_falls_back_to_python(monkeypatch):
     monkeypatch.setattr(hgvs_extractor.extractor, "_shared_suffix", None)
     assert hgvs_extractor.extractor._common_length("ACGTT", "ACGAT", 5, False) == 3
     assert hgvs_extractor.extractor._common_length("ACGTT", "ACGAT", 5, True) == 1
+
+
+@pytest.mark.parametrize("aligner", ["_align_edits", "_align"])
+def test_align_empty(aligner):
+    """nothing to align gives no opcodes"""
+    # pylint: disable=protected-access
+    assert getattr(hgvs_extractor.extractor, aligner)("", "") == []
