@@ -272,8 +272,9 @@ def test_rapidfuzz_path_with_stand_ins(monkeypatch):
         blocks = extractor_module._blocks(ref, alt, False)
         assert _rebuild(ref, alt, blocks) == alt, (ref, alt)
     monkeypatch.setattr(extractor_module, "_edit_distance", lambda r, a, score_cutoff=None: 10_000)
+    # (a region of this length can be too different: at most 2 * 2500 edits do not fit the cell limit)
     with pytest.raises(extractor_module._RegionTooDifferent):
-        extractor_module._align_region("ACGT" * 50, "TGCA" * 50)
+        extractor_module._align_region("ACGT" * 625, "TGCA" * 625)
 
 
 def _long_coding_pair(rng, codons_max):
@@ -310,3 +311,93 @@ def test_protein_window_agrees_with_the_whole_translation():
             whole = extractor_module._Protein(ref, alt, 0, False, extractor_module.MIN_COPY_LENGTH_AA).variants()
             assert window == whole, (ref, alt, window, whole)
     assert windowed > CASES // 4  # the window is used for a good share of in-frame pairs
+
+
+def _stand_in_distance(monkeypatch):
+    """the exact edit distance as the stand-in for rapidfuzz's, so these tests need no rapidfuzz"""
+    monkeypatch.setattr(extractor_module, "_edit_distance", lambda r, a, score_cutoff=None: _plain_distance(r, a))
+
+
+def test_diagonal_opcodes_equal_align_edits(monkeypatch):
+    """where the diagonal is found without alignment, it is the alignment _align_edits gives (in
+    particular with neighbouring residues swapped, where an insertion and a deletion tie)"""
+    # pylint: disable=protected-access
+    _stand_in_distance(monkeypatch)
+    rng = random.Random(21)
+    found = 0
+    for n in range(CASES):
+        alphabet = "AT" if n % 2 else "ACGT"
+        ref = "".join(rng.choices(alphabet, k=rng.randint(2, 90)))
+        alt = list(ref)
+        for _ in range(rng.randint(0, 6)):
+            i = rng.randrange(len(ref) - 1)
+            if rng.random() < 0.7:
+                alt[i] = rng.choice(alphabet)
+            else:
+                alt[i], alt[i + 1] = alt[i + 1], alt[i]
+        alt = "".join(alt)
+        diagonal = extractor_module._diagonal_opcodes(ref, alt)
+        if diagonal is not None:
+            found += 1
+            assert diagonal == extractor_module._align_edits(ref, alt), (ref, alt)
+    assert found > CASES // 4
+
+
+def test_diagonal_opcodes_not_used_when_not_the_alignment(monkeypatch):
+    """None for equal sequences, a different length, many differences, fewer edits with an
+    insertion and a deletion, or a band too large for _align_edits"""
+    # pylint: disable=protected-access
+    diagonal = extractor_module._diagonal_opcodes
+    _stand_in_distance(monkeypatch)
+    assert diagonal("ACGT" * 5, "ACGT" * 5) is None
+    assert diagonal("ACGT" * 5, "ACGT" * 5 + "A") is None
+    assert diagonal("A" * 40, "AC" * 20) is None  # more differences than MAX_DIAGONAL_MISMATCHES
+    rotated = "ACGTTGCAAC" * 2
+    assert diagonal(rotated, rotated[1:] + rotated[0]) is None  # two edits, but many differences
+    assert diagonal("ACGTACGTAC", "ACGTACGTAA") is not None  # a change in the last place
+    monkeypatch.setattr(extractor_module, "MAX_ALIGNMENT_CELLS", 100)
+    assert diagonal("ACGT" * 10, "ACGT" * 9 + "TTTT") is None
+    monkeypatch.setattr(extractor_module, "_edit_distance", None)
+    assert diagonal("ACGT", "ACGA") is None
+
+
+def test_long_similar_region_is_not_too_different(monkeypatch):
+    """a region of 2500 residues is aligned when its edit distance is small, though the largest
+    distance it could have would not fit the cell limit"""
+    # pylint: disable=protected-access
+    monkeypatch.setattr(
+        extractor_module, "_opcodes", lambda r, a: difflib.SequenceMatcher(None, r, a, autojunk=False).get_opcodes()
+    )
+    monkeypatch.setattr(extractor_module, "_edit_distance", lambda r, a, score_cutoff=None: 1)
+    rng = random.Random(33)
+    ref = "".join(rng.choices("ACGT", k=2500))
+    alt = ref[:1000] + ("A" if ref[1000] != "A" else "C") + ref[1001:]
+    opcodes = extractor_module._align_region(ref, alt)
+    assert _rebuild(ref, alt, extractor_module._blocks_from_opcodes(opcodes, 0)) == alt
+
+
+def _table_substrings(x, y, minimum):
+    """the maximal common substrings of x and y by the table of common suffix lengths"""
+    runs = [[0] * (len(y) + 1) for _ in range(len(x) + 1)]
+    found = []
+    for p in range(1, len(x) + 1):
+        for q in range(1, len(y) + 1):
+            if x[p - 1] == y[q - 1]:
+                runs[p][q] = runs[p - 1][q - 1] + 1
+    for p in range(1, len(x) + 1):
+        for q in range(1, len(y) + 1):
+            if runs[p][q] >= minimum and (p == len(x) or q == len(y) or runs[p + 1][q + 1] == 0):
+                found.append((runs[p][q], p, q))
+    return found
+
+
+def test_maximal_common_substrings_equal_the_table():
+    """the maximal common substrings found from the places they start are those of the table"""
+    # pylint: disable=protected-access
+    rng = random.Random(27)
+    for n in range(CASES):
+        alphabet = "AT" if n % 2 else "ACGT"
+        x = "".join(rng.choices(alphabet, k=rng.randint(0, 25)))
+        y = "".join(rng.choices(alphabet, k=rng.randint(0, 25)))
+        found = extractor_module._maximal_common_substrings(x, y)
+        assert sorted(found) == sorted(_table_substrings(x, y, extractor_module.MIN_INVERSION_LENGTH)), (x, y)

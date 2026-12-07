@@ -296,8 +296,8 @@ def test_rapidfuzz_path_too_different_is_one_change(monkeypatch):
     banded path does"""
     monkeypatch.setattr(hgvs_extractor.extractor, "_edit_distance", lambda ref, alt, score_cutoff=None: 10_000)
     rng = random.Random(14)
-    ref, alt = "".join(rng.choices("ACGT", k=1000)), "".join(rng.choices("ACGT", k=1000))
-    assert extract_variant_string("g.", ref, alt).startswith("g.1_1000delins")
+    ref, alt = "".join(rng.choices("ACGT", k=2500)), "".join(rng.choices("ACGT", k=2500))
+    assert extract_variant_string("g.", ref, alt).startswith("g.1_2500delins")
 
 
 def _whole_protein(ref, alt):

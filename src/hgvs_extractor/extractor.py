@@ -182,15 +182,63 @@ def _opcodes_from_path(path: list[list[Any]]) -> list[Opcode]:
     return opcodes
 
 
+# A long region of the same length with only a few substitutions is found without alignment
+MAX_DIAGONAL_MISMATCHES = 16
+
+
+def _diagonal_opcodes(ref: str, alt: str) -> Optional[list[Opcode]]:
+    """The alignment _align_edits gives for ref and alt, found without the alignment when they have
+    the same length, differ in few places and have an edit distance equal to the number of places
+    (so that no insertion and deletion help): the diagonal, each run of mismatches one change.
+    Needs rapidfuzz for the edit distance; None if these conditions do not hold."""
+    n = len(ref)
+    if _edit_distance is None or len(alt) != n:
+        return None
+    mismatches: list[int] = []
+    pos = 0
+    while pos < n:
+        pos += _common_length(ref[pos:], alt[pos:], n - pos, from_end=False)
+        if pos < n:
+            if len(mismatches) == MAX_DIAGONAL_MISMATCHES:
+                return None
+            mismatches.append(pos)
+            pos += 1
+    count = len(mismatches)
+    if not count or (n + 1) * (2 * count + 1) > MAX_ALIGNMENT_CELLS:
+        return None  # equal, or a band that _align_edits would not use
+    if _edit_distance(ref, alt, score_cutoff=count - 1) <= count - 1:
+        return None  # fewer edits are possible with an insertion and a deletion
+    opcodes: list[Opcode] = []
+    done = 0
+    k = 0
+    while k < count:
+        end = k
+        while end + 1 < count and mismatches[end + 1] == mismatches[end] + 1:
+            end += 1
+        first, last = mismatches[k], mismatches[end] + 1
+        if first > done:
+            opcodes.append(Opcode("equal", done, first, done, first))
+        opcodes.append(Opcode("replace", first, last, first, last))
+        done = last
+        k = end + 1
+    if done < n:
+        opcodes.append(Opcode("equal", done, n, done, n))
+    return opcodes
+
+
 def _align_region(ref: str, alt: str) -> list[Opcode]:
     """Opcodes for a changed region: rapidfuzz's alignment for a short
     region when rapidfuzz is installed, otherwise _align_edits. A region too different to align
     in the band is one change, as for _align_edits, found from the edit distance."""
-    if _opcodes is None or _edit_distance is None or max(len(ref), len(alt)) > RAPIDFUZZ_MAX_REGION:
+    if _opcodes is None or _edit_distance is None:
         return _align_edits(ref, alt)
-    distance = _edit_distance(ref, alt)
-    if (len(ref) + 1) * (abs(len(alt) - len(ref)) + 2 * distance + 1) > MAX_ALIGNMENT_CELLS:
-        raise _RegionTooDifferent
+    if max(len(ref), len(alt)) > RAPIDFUZZ_MAX_REGION:
+        return _diagonal_opcodes(ref, alt) or _align_edits(ref, alt)
+    n, m = len(ref), len(alt)
+    # the edit distance is at most max(n, m); when even that fits, the region cannot be too different
+    if (n + 1) * (abs(m - n) + 2 * max(n, m) + 1) > MAX_ALIGNMENT_CELLS:
+        if (n + 1) * (abs(m - n) + 2 * _edit_distance(ref, alt) + 1) > MAX_ALIGNMENT_CELLS:
+            raise _RegionTooDifferent
     return [Opcode(*op) for op in _opcodes(ref, alt)]
 
 
@@ -323,43 +371,47 @@ def _align(ref: str, alt: str) -> list[Opcode]:  # pylint: disable=too-many-stat
         cols = max(0, m - n) + width - low + 1
         if (n + 1) * cols > MAX_ALIGNMENT_CELLS:
             raise _RegionTooDifferent
-        same = [[inf] * cols for _ in range(n + 1)]  # last operation a match (or the start)
-        edit = [[inf] * cols for _ in range(n + 1)]  # last operation an edit
-        same[0][-low] = 0
+        # rows have a cell of inf either side (index c + 1 for column c), so that the neighbours of
+        # the first and last cells need no check
+        same = [[inf] * (cols + 2) for _ in range(n + 1)]  # last operation a match (or the start)
+        edit = [[inf] * (cols + 2) for _ in range(n + 1)]  # last operation an edit
+        same[0][1 - low] = 0
         for j in range(1, min(m, cols + low - 1) + 1):
-            edit[0][j - low] = start + (j - 1) * extend
+            edit[0][j - low + 1] = start + (j - 1) * extend
         for i in range(1, n + 1):
             s_prev, e_prev, s_row, e_row, r_char = same[i - 1], edit[i - 1], same[i], edit[i], ref[i - 1]
-            for c in range(max(0, i + low) - i - low, min(m, i + low + cols - 1) - i - low + 1):
-                j = i + low + c
-                if j == 0:
-                    e_row[c] = start + (i - 1) * extend
-                    continue
-                # (comparisons rather than min(): this loop is where the time goes)
-                if r_char == alt[j - 1]:  # a match: same c in the previous row
-                    s_row[c] = s_prev[c] if s_prev[c] < e_prev[c] else e_prev[c]
+            first = max(0, i + low) - i - low  # the first and last+1 columns of the band in this row
+            stop = min(m, i + low + cols - 1) - i - low + 1
+            # (the band is never empty: it holds column min(i, m) of every row)
+            j = i + low + first  # the column of alt of the first cell
+            if j == 0:  # before the first residue of alt: only deletions lead here
+                e_row[first + 1] = start + (i - 1) * extend
+                first += 1
+                j = 1
+            # (comparisons rather than min(): this loop is where the time goes)
+            for u, a_char in enumerate(alt[j - 1 : j - 1 + stop - first], first + 1):
+                if r_char == a_char:  # a match: same c in the previous row
+                    s_row[u] = s_prev[u] if s_prev[u] < e_prev[u] else e_prev[u]
                     best = inf
                 else:
-                    best, other = s_prev[c] + start, e_prev[c] + extend
+                    best, other = s_prev[u] + start, e_prev[u] + extend
                     best = other if other < best else best
-                if c + 1 < cols:  # from above: (i-1, j), a deletion
-                    other = s_prev[c + 1] + start
-                    best = other if other < best else best
-                    other = e_prev[c + 1] + extend
-                    best = other if other < best else best
-                if c:  # from the left: (i, j-1), an insertion
-                    other = s_row[c - 1] + start
-                    best = other if other < best else best
-                    other = e_row[c - 1] + extend
-                    best = other if other < best else best
-                e_row[c] = best
-        if min(same[n][m - n - low], edit[n][m - n - low]) // k <= 2 * width + 2 or width >= n + m:
+                other = s_prev[u + 1] + start  # from above: (i-1, j), a deletion
+                best = other if other < best else best
+                other = e_prev[u + 1] + extend
+                best = other if other < best else best
+                other = s_row[u - 1] + start  # from the left: (i, j-1), an insertion
+                best = other if other < best else best
+                other = e_row[u - 1] + extend
+                best = other if other < best else best
+                e_row[u] = best
+        if min(same[n][m - n - low + 1], edit[n][m - n - low + 1]) // k <= 2 * width + 2 or width >= n + m:
             break
         width *= 2
 
     def get(table: list[list[int]], i: int, j: int) -> int:
         c = j - i - low
-        return table[i][c] if 0 <= c < cols else inf
+        return table[i][c + 1] if 0 <= c < cols else inf
 
     path: list[list[Any]] = []
     i, j = n, m
@@ -506,6 +558,26 @@ def _side_bound(ref: str, alt: str) -> tuple[int, int]:
     return edits + 1, edits
 
 
+def _maximal_common_substrings(x: str, y: str) -> list[tuple[int, int, int]]:
+    """(length, p, q) for each maximal common substring of x and y of at least MIN_INVERSION_LENGTH:
+    x[p - length:p] == y[q - length:q], and it extends neither left nor right. Found from the
+    places where the first MIN_INVERSION_LENGTH characters of a substring match."""
+    k = MIN_INVERSION_LENGTH
+    n, m = len(x), len(y)
+    found: list[tuple[int, int, int]] = []
+    for p in range(n - k + 1):
+        seed = x[p : p + k]
+        q = y.find(seed)
+        while q != -1:
+            if p == 0 or q == 0 or x[p - 1] != y[q - 1]:  # the left end of a maximal substring
+                length = k
+                while p + length < n and q + length < m and x[p + length] == y[q + length]:
+                    length += 1
+                found.append((length, p + length, q + length))
+            q = y.find(seed, q + 1)
+    return found
+
+
 def _refine_cluster(ref: str, alt: str, cluster: list[list[int]]) -> list[list[int]]:
     """The changes of a cluster, aligned again with _align so that no change is split in two;
     or an inversion inside the cluster with the changes either side of it, whichever costs
@@ -518,24 +590,14 @@ def _refine_cluster(ref: str, alt: str, cluster: list[list[int]]) -> list[list[i
         cluster = _offset_blocks(ref[r0:r1], alt[a0:a1], r0, a0)
     if min(n, m) < MIN_INVERSION_LENGTH:
         return cluster
+    best, best_cost = cluster, _cost(ref, alt, cluster)
+    if best_cost <= (3, 2):  # an inversion costs at least that much (2 edits, 1 change): it cannot be better
+        return cluster
     inverted, region = reverse_complement(ref[r0:r1]), alt[a0:a1]
-    # runs[p][q]: length of the common substring of inverted and region ending before p, q
-    runs = [[0] * (m + 1) for _ in range(n + 1)]
-    for p in range(1, n + 1):
-        for q in range(1, m + 1):
-            if inverted[p - 1] == region[q - 1]:
-                runs[p][q] = runs[p - 1][q - 1] + 1
+    substrings = _maximal_common_substrings(inverted, region)
     # the longest common substrings (maximal: not extending further), and in small regions
     # also shorter ones, nearest first to the diagonals of the changes around them
-    longest = heapq.nlargest(
-        20,
-        (
-            (runs[p][q], p, q)
-            for p in range(1, n + 1)
-            for q in range(1, m + 1)
-            if runs[p][q] >= MIN_INVERSION_LENGTH and (p == n or q == m or runs[p + 1][q + 1] == 0)
-        ),
-    )
+    longest = heapq.nlargest(20, substrings)
     nearest: list[tuple[int, int, int]] = []
     if n * m <= 2500:
 
@@ -543,18 +605,16 @@ def _refine_cluster(ref: str, alt: str, cluster: list[list[int]]) -> list[list[i
             diagonal = (q - length) - (n - p)  # alt start minus ref start, within the region
             return min(abs(diagonal), abs(diagonal - (m - n)))
 
-        nearest = heapq.nsmallest(
-            20,
-            (
-                (length, p, q)
-                for p in range(1, n + 1)
-                for q in range(1, m + 1)
-                for length in range(MIN_INVERSION_LENGTH, runs[p][q] + 1)
-            ),
-            key=lambda c: (distance(*c), -c[0]),
-        )
+        # every common substring ending at p, q (in the order of p, then q, then length)
+        every = [
+            (length, p - (size - k), q - (size - k))
+            for size, p, q in substrings
+            for k in range(1, size + 1)
+            for length in range(MIN_INVERSION_LENGTH, k + 1)
+        ]
+        every.sort(key=lambda c: (c[1], c[2], c[0]))
+        nearest = heapq.nsmallest(20, every, key=lambda c: (distance(*c), -c[0]))
     candidates = list(dict.fromkeys(longest + nearest))
-    best, best_cost = cluster, _cost(ref, alt, cluster)
     for length, p, q in candidates:
         r_inv, a_inv = r0 + n - p, a0 + q - length  # inverted[p - length:p] is ref[r_inv:r_inv + length]
         # residues at the ends that inverting leaves unchanged are not part of the inversion
