@@ -1,0 +1,176 @@
+name: release
+
+# Builds an sdist and wheels for many platforms, then publishes them with PyPI
+# Trusted Publishing (no API tokens).  See RELEASING.md for the one-time setup.
+#
+#   push a tag vX.Y.Z   -> build everything, publish to PyPI (needs approval
+#                          if the `pypi` environment has required reviewers)
+#   manual run + box    -> build everything, publish to TestPyPI only (dry run)
+#   pull request        -> build everything and run `twine check`; no upload
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "src/**"
+      - "setup.py"
+      - "pyproject.toml"
+      - "LICENSE"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+    inputs:
+      testpypi:
+        description: "Upload to TestPyPI (dry run; never uploads to PyPI)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  sdist:
+    name: sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install build
+      - run: python -m build --sdist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  # Native runners for every architecture that has one.  manylinux and
+  # musllinux wheels come from the Linux runners; cibuildwheel runs the test
+  # suite against each wheel it builds (see [tool.cibuildwheel] in pyproject).
+  wheels:
+    name: wheels (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest      # linux x86_64 (+ i686)
+          - ubuntu-24.04-arm   # linux aarch64
+          - windows-latest     # windows AMD64 (+ x86)
+          - windows-11-arm     # windows ARM64
+          - macos-15-intel     # macOS x86_64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pypa/cibuildwheel@v4.3.5
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+
+  # Architectures without a hosted runner, built under QEMU emulation: slow,
+  # so only for releases and manual runs.  A failure here doesn't block the
+  # release (the wheels just won't be uploaded); look at the job if it's red.
+  wheels-emulated:
+    name: wheels (${{ matrix.arch }}, emulated)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [ppc64le, s390x]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: all
+      - uses: pypa/cibuildwheel@v4.3.5
+        env:
+          CIBW_ARCHS_LINUX: ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.arch }}
+          path: wheelhouse/*.whl
+
+  # Gather everything into one `dist` artifact and sanity-check it, so the
+  # publish jobs can't upload a half-built or mis-versioned release.
+  collect:
+    name: collect and check
+    needs: [sdist, wheels, wheels-emulated]
+    # run even if the (non-blocking) emulated job failed, but not if the
+    # sdist or the native wheels did
+    if: ${{ !cancelled() && needs.sdist.result == 'success' && needs.wheels.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install twine
+      - name: List and validate distributions
+        run: |
+          ls -l dist
+          twine check --strict dist/*
+          test "$(ls dist/*.tar.gz | wc -l)" -eq 1
+          test "$(ls dist/*.whl | wc -l)" -ge 20
+      - name: Distribution versions must match the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for f in dist/*; do
+            name="$(basename "$f")"
+            case "$name" in
+              hgvs_extractor-"$version"-*.whl|hgvs_extractor-"$version".tar.gz) ;;
+              *) echo "::error::$name does not match tag $GITHUB_REF_NAME"; exit 1 ;;
+            esac
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/*
+
+  publish-testpypi:
+    name: publish to TestPyPI
+    needs: collect
+    if: github.event_name == 'workflow_dispatch' && inputs.testpypi
+    runs-on: ubuntu-latest
+    environment:
+      name: hgvs_extractor
+      url: https://test.pypi.org/p/hgvs_extractor
+    permissions:
+      id-token: write   # required for Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+
+  publish-pypi:
+    name: publish to PyPI
+    needs: collect
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/hgvs_extractor
+    permissions:
+      id-token: write   # required for Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
