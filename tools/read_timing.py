@@ -15,7 +15,7 @@ from hgvs_extractor import extract_variant_string as ev
 saved = (m._edit_distance, m._opcodes, m._shared_prefix, m._shared_suffix)
 mode = sys.argv[1]
 if mode == "pure":
-    m._edit_distance = m._opcodes = m._shared_prefix = m._shared_suffix = None
+    m._edit_distance = m._opcodes = m._shared_prefix = m._shared_suffix = None  # type: ignore[assignment]
 for n, ch in ((1, 1), (3, 3)):
     reads = benchmark._reads(300, ch, 1000, 2 if ch == 1 else 3)
     row = []
