@@ -1,5 +1,6 @@
 [build-system]
-requires = ["setuptools>=77"]
+# mypy provides mypyc, which compiles the module when there is a C compiler (see setup.py)
+requires = ["setuptools>=77", "mypy>=1.8"]
 build-backend = "setuptools.build_meta"
 
 [project]

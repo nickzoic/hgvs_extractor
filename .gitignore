@@ -11,3 +11,5 @@ venv/
 htmlcov/
 .hypothesis/
 coverage.xml
+*.so
+*.pyd
