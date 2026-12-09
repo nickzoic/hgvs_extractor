@@ -5,6 +5,7 @@
 'c.2077delinsATA'
 """
 
+from .applier import ReferenceMismatchError, apply_variant_string
 from .extractor import (
     TooManyVariationsException,
     extract_variant_string,
@@ -16,8 +17,10 @@ from .extractor import (
 __version__ = "0.1.1"
 
 __all__ = [
+    "apply_variant_string",
     "extract_variant_string",
     "extract_variants",
+    "ReferenceMismatchError",
     "TooManyVariationsException",
     "reverse_complement",
     "translate",
