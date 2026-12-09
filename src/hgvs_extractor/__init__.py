@@ -14,7 +14,7 @@ from .extractor import (
     translate,
 )
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 __all__ = [
     "apply_variant_string",
