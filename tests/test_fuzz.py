@@ -18,7 +18,12 @@ from hypothesis import assume, given
 from hypothesis import strategies as st
 
 import hgvs_extractor.extractor as extractor_module
-from hgvs_extractor import TooManyVariationsException, extract_variant_string, extract_variants
+from hgvs_extractor import (
+    TooManyVariationsException,
+    apply_variant_string,
+    extract_variant_string,
+    extract_variants,
+)
 
 # --------------------------------------------------------------------------- grammar
 
@@ -177,6 +182,38 @@ def test_nucleotide_descriptions(data, pair, prefix):
     assert_well_formed(description, prefix)
     check_nucleotide_positions(description, prefix, len(ref), offset)
     assert apply_nucleotide(description[len(prefix) - 2 :], ref, offset) == alt
+
+
+@given(data=st.data(), pair=sequence_pairs(), prefix=st.sampled_from(PREFIXES), minus_strand=st.booleans())
+def test_apply_reverses_extract(data, pair, prefix, minus_strand):
+    """applying a description to the reference gives the variant sequence, which it cannot do
+    only where the variant has an N that the description has to write"""
+    ref, alt = pair
+    offset = data.draw(offsets(prefix[-2]), label="offset")
+    merge = data.draw(st.sampled_from(["codon", "always", "never"]), label="merge_one_nt")
+    min_copy = data.draw(st.one_of(st.none(), st.integers(2, 12)), label="min_copy_length")
+    description = extract_variant_string(
+        prefix, ref, alt, offset=offset, minus_strand=minus_strand, merge_one_nt=merge, min_copy_length=min_copy
+    )
+    try:
+        result = apply_variant_string(description, ref, offset, minus_strand)
+    except ValueError:
+        assert "N" in alt, (ref, alt, description)
+        return
+    assert result == alt, (ref, alt, description)
+
+
+@given(
+    description=st.text(alphabet="gcnmorp.:=[];_-0123456789ACGTNUacgtnudelinsvup>?*() ", max_size=30),
+    ref=any_dna,
+    offset=st.integers(-3, 3),
+)
+def test_apply_any_text_gives_sequence_or_value_error(description, ref, offset):
+    try:
+        result = apply_variant_string(description, ref, offset)
+    except ValueError:
+        return
+    assert set(result) <= set("ACGTN")
 
 
 @given(ref=any_dna, data=st.data())

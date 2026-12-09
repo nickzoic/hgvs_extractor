@@ -155,6 +155,37 @@ returns the description as a string. Apart from its name, the signature is that 
 descriptions without the prefix. Invalid sequences or prefixes raise `ValueError`.
 `reverse_complement(dna)` and `translate(dna, to_stop=True)` are exported as well.
 
+### Applying a description
+
+`apply_variant_string(description, ref_seq, offset=0, minus_strand=False)` does the reverse: it
+makes the change a description says to a reference sequence and returns the variant sequence.
+
+```python
+>>> from hgvs_extractor import apply_variant_string
+>>> apply_variant_string("c.2077delinsATA", "CATGACA", offset=2073)
+'CATATAACA'
+>>> apply_variant_string("g.[3dup;7A>T]", "GATTACA")
+'GATTTACT'
+>>> alt = "ATCGATCGATCGATCGAATCGATCGATCGGGGTCCC"
+>>> description = extract_variant_string("g.", "ATCGATCGATCGATCGAGGGTCCC", alt)
+>>> description
+'g.17_18ins5_16'
+>>> apply_variant_string(description, "ATCGATCGATCGATCGAGGGTCCC") == alt
+True
+
+```
+
+It takes `offset` and `minus_strand` as `extract_variant_string` does, accepts the same reference
+labels (`NM_004006.2:c.20_23dup`) and returns uppercase DNA. It supports the nucleotide
+descriptions that the extractor writes (substitutions, deletions, duplications, insertions,
+inversions, deletion-insertions, alleles of them, and `g.=`) and nothing else. Anything else, such as
+protein, intronic or uncertain descriptions (`?`, `(...)`, an `N` in an inserted sequence),
+or text that is not written the way the extractor writes it, raises `ValueError`. A
+description that does not fit the reference (a position outside it, or a substituted base that is
+not the reference base) raises `ReferenceMismatchError`, also a `ValueError`. Extracting from a
+reference and a variant and applying the result to the reference always gives the variant back,
+which the tests check on random changes with every option.
+
 ## How descriptions are chosen
 
 - **3' rule**: deletions, duplications and insertions are placed as far 3' as possible,

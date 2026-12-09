@@ -22,7 +22,7 @@ import pytest
 
 from hgvs_apply import AA1, apply_nucleotide, apply_protein, norm
 
-from hgvs_extractor import extract_variant_string
+from hgvs_extractor import apply_variant_string, extract_variant_string
 
 SPEC = "https://hgvs-nomenclature.org/stable/recommendations/"
 
@@ -184,6 +184,16 @@ def test_called_variant_reproduces_sequence(expected, kind, ref, alt, offset, so
     """applying the extracted variant to the reference gives the variant sequence"""
     extracted = extract(expected, kind, ref, alt, offset, options)
     assert apply_nucleotide(extracted, ref, offset) == norm(alt), f"extracted {extracted}, see {source}"
+
+
+@pytest.mark.parametrize(
+    "expected,kind,ref,alt,offset,source,options", _params(e for e in EXAMPLES if e[1] in ("dna", "rna"))
+)
+def test_apply_variant_string_with_spec_descriptions(
+    expected, kind, ref, alt, offset, source, options
+):  # pylint: disable=unused-argument
+    """apply_variant_string reproduces the variant sequence from the spec's description"""
+    assert apply_variant_string(expected, ref, offset) == norm(alt), f"see {source}"
 
 
 def test_apply_helper_with_spec_descriptions():
